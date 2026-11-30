@@ -1,6 +1,6 @@
 import type { HourlyDay } from "./HourlyHeatmap"
 import { formatUsage, usageUnits, type UsageMetric } from "./time-of-use-display"
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import {
   Activity,
   Zap,
@@ -10,9 +10,9 @@ import {
   RadioTower,
   Settings,
   SunMoon,
-  X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -20,6 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 export type Day = { date: string; energyKwh: number | null; status: DayStatus }
@@ -154,7 +155,7 @@ const navItem = "flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sideb
 
 export default function App() {
   const [hash, setHash] = useState(window.location.hash)
-  const drawer = useRef<HTMLDialogElement>(null)
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [settingsOpen, setSettingsOpen] = useState(() => isSettingsPage(window.location.hash))
   useEffect(() => {
@@ -165,6 +166,14 @@ export default function App() {
     }
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
+  }, [])
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 48rem)")
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileSettingsOpen(false)
+    }
+    desktop.addEventListener("change", closeOnDesktop)
+    return () => desktop.removeEventListener("change", closeOnDesktop)
   }, [])
   const currentPage = [...pages, ...settingsPages].find((item) => item.id === hash)
     ?? (hash === "#settings" ? settingsPages[0] : pages[0])
@@ -177,7 +186,6 @@ export default function App() {
           key={id}
           href={id}
           aria-current={page === id ? "page" : undefined}
-          onClick={() => drawer.current?.close()}
           className={navItem}
         >
           <Icon className="size-4" aria-hidden="true" />
@@ -201,7 +209,6 @@ export default function App() {
               <a
                 href={id}
                 aria-current={page === id ? "page" : undefined}
-                onClick={() => drawer.current?.close()}
                 className={navItem}
               >
                 <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -214,7 +221,7 @@ export default function App() {
     </nav>
   )
   return (
-    <div className="flex min-h-dvh bg-sidebar [--header-height:3rem] [--sidebar-width:18rem]">
+    <div className="flex min-h-dvh bg-sidebar [--header-height:3rem] [--sidebar-width:18rem] [--mobile-nav-height:3.75rem]">
       <aside
         id="desktop-sidebar"
         className={`sticky top-0 hidden h-dvh w-(--sidebar-width) shrink-0 overflow-y-auto p-4 text-sidebar-foreground ${sidebarOpen ? "md:block" : ""}`}
@@ -227,17 +234,8 @@ export default function App() {
         </a>
         {navigation}
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col bg-background md:m-2 md:rounded-xl md:border md:shadow-xs">
+      <div className="flex min-w-0 flex-1 flex-col bg-background max-md:pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom))] md:m-2 md:rounded-xl md:border md:shadow-xs">
         <header className="flex h-(--header-height) shrink-0 items-center gap-3 border-b px-4 sm:px-6">
-          <button
-            type="button"
-            aria-label="打开导航"
-            aria-haspopup="dialog"
-            className="grid size-8 place-items-center rounded-md hover:bg-muted md:hidden"
-            onClick={() => drawer.current?.showModal()}
-          >
-            <PanelLeft className="size-4" aria-hidden="true" />
-          </button>
           <button
             type="button"
             aria-label={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
@@ -248,30 +246,36 @@ export default function App() {
           >
             <PanelLeft className="size-4" aria-hidden="true" />
           </button>
-          <span aria-hidden="true" className="h-4 border-l" />
+          <span aria-hidden="true" className="hidden h-4 border-l md:block" />
           {inSettings && <span className="text-sm text-muted-foreground">设置 /</span>}
           <span className="text-sm font-medium">{currentPage.label}</span>
-        </header>
-        <dialog
-          ref={drawer}
-          aria-label="导航菜单"
-          className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-60 border-r bg-sidebar p-4 text-sidebar-foreground backdrop:bg-black/40"
-        >
-          <form
-            method="dialog"
-            className="mb-4 flex items-center justify-between"
-          >
-            <span className="font-semibold">电力监控</span>
-            <button
-              type="submit"
-              aria-label="关闭导航"
-              className="rounded-md p-2"
+          <Sheet open={mobileSettingsOpen} onOpenChange={setMobileSettingsOpen}>
+            <SheetTrigger
+              render={<Button variant="ghost" />}
+              className="ml-auto h-11 md:hidden"
             >
-              <X className="size-4" />
-            </button>
-          </form>
-          {navigation}
-        </dialog>
+              <Settings aria-hidden="true" />
+              设置
+            </SheetTrigger>
+            <SheetContent>
+              <SheetTitle className="mb-4 flex h-11 items-center pr-12 font-semibold">设置</SheetTitle>
+              <nav aria-label="设置导航" className="grid gap-1">
+                {settingsPages.map(({ id, label, icon: Icon }) => (
+                  <a
+                    key={id}
+                    href={id}
+                    aria-current={page === id ? "page" : undefined}
+                    onClick={() => setMobileSettingsOpen(false)}
+                    className={`${navItem} min-h-11`}
+                  >
+                    <Icon className="size-4" aria-hidden="true" />
+                    {label}
+                  </a>
+                ))}
+              </nav>
+            </SheetContent>
+          </Sheet>
+        </header>
         {page === "#usage" ? (
           <DailyUsage />
         ) : inSettings ? (
@@ -280,6 +284,27 @@ export default function App() {
           <Dashboard />
         )}
       </div>
+      <nav
+        aria-label="主导航"
+        className="fixed inset-x-0 bottom-0 z-40 border-t bg-background pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden"
+      >
+        <div className="grid h-[calc(var(--mobile-nav-height)-1px)] grid-cols-2 gap-2 px-3 py-1.5">
+          {pages.map(({ id, label, icon: Icon }) => (
+            <a
+              key={id}
+              href={id}
+              aria-current={page === id ? "page" : undefined}
+              className={buttonVariants({
+                variant: "ghost",
+                className: "h-full min-h-11 flex-col gap-0.5 text-xs text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground",
+              })}
+            >
+              <Icon className="size-5" aria-hidden="true" />
+              {label}
+            </a>
+          ))}
+        </div>
+      </nav>
     </div>
   )
 }
