@@ -27,36 +27,26 @@ go run .
 
 开发界面运行 `npm --prefix web run dev`，Vite 会把 API 请求代理到本地 8080。运行 `go test ./...` 检查采集和统计。
 
-## Linux 服务器部署
+## 单文件二进制构建（可选）
 
-推送 `v` 开头的 tag 会自动构建 Linux amd64 和 arm64 单文件二进制，并在 GitHub Releases 发布。前端文件已嵌入二进制，无需在服务器安装 Go 或 Node.js。也可以在 GitHub Actions 手动选择已有 tag 发布。
-
-在服务器下载仓库中的 `deploy.sh`，然后执行：
+前端产物会通过 `//go:embed web/dist` 内嵌进 Go 二进制，无需单独托管静态文件。如需本地自行交叉编译 Linux 单文件二进制并配合 [deploy.sh](deploy.sh) / [power-monitor.env.example](power-monitor.env.example) 部署：
 
 ```sh
-chmod +x deploy.sh
-sudo POWER_LISTEN=:8090 ./deploy.sh install v1.2.3
+npm --prefix web ci
+npm --prefix web run build
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o power-monitor .
 ```
-
-省略版本会安装最新 Release。安装后可参考 [power-monitor.env.example](power-monitor.env.example) 编辑 `/etc/power-monitor` 配置监听端口和 MQTT 参数，然后执行 `sudo systemctl restart power-monitor`。单机部署下 `POWER_MQTT_CLIENT_ID` 默认取 `power-monitor-<主机名>`，无需显式设置即可保持固定；如需跨机迁移时保留同一 ID，可在配置文件中取消注释 `POWER_MQTT_CLIENT_ID` 或在网页设置中保存。程序、服务和常用维护命令如下：
-
-```sh
-sudo ./deploy.sh update                 # 更新到最新 Release
-sudo ./deploy.sh update v1.2.3          # 安装指定版本
-sudo ./deploy.sh status                 # 查看服务状态
-sudo ./deploy.sh logs                   # 查看最近日志
-sudo ./deploy.sh uninstall              # 卸载服务和程序，保留配置与数据库
-```
-
-SQLite 数据库存放于 `/var/lib/power-monitor/power-monitor.db`。卸载保留数据库和 `/etc/power-monitor`，便于重新安装后继续使用。该部署脚本面向使用 systemd 的 Linux 服务器。
 
 ## Docker 部署（Alpine）
 
-仓库提供基于 `alpine:3.21` 的多阶段 [Dockerfile](Dockerfile) 与 [docker-compose.yaml](docker-compose.yaml)：
+推送 `v` 开头的 tag（或在 GitHub Actions 手动触发 `Release`）会自动构建 `linux/amd64` 与 `linux/arm64` 多架构 Alpine 镜像并推送到 `ghcr.io/lzj565/power-monitor`。仓库提供 [Dockerfile](Dockerfile) 与 [docker-compose.yaml](docker-compose.yaml)：
 
 ```sh
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
+
+如需本地从源码构建镜像，可在 `docker-compose.yaml` 中取消注释 `build` 后执行 `docker compose up -d --build`。
 
 打开 http://localhost:8080，在侧栏「设置 → MQTT」中填写 Broker 与设备 Topic 即可开始采集。默认配置已内置在镜像中，无需在 `docker-compose.yaml` 填写环境变量；固定 `hostname` 后也会自动生成固定 `ClientID`。如需改对外端口，可通过同目录 `.env` 覆盖 `POWER_PORT`（默认 `8080`）。
 

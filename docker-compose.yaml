@@ -1,10 +1,11 @@
 services:
   power-monitor:
-    build:
-      context: .
-      args:
-        VERSION: ${POWER_VERSION:-dev}
-    image: power-monitor:latest
+    image: ghcr.io/lzj565/power-monitor:${POWER_VERSION:-latest}
+    # 如需本地从源码构建而不是拉取 GHCR 镜像，可取消注释并使用 docker compose up -d --build：
+    # build:
+    #   context: .
+    #   args:
+    #     VERSION: ${POWER_VERSION:-dev}
     container_name: power-monitor
     restart: unless-stopped
     hostname: ${POWER_HOSTNAME:-power-monitor}
