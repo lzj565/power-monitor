@@ -28,6 +28,29 @@ go run .
 
 开发界面运行 `npm --prefix web run dev`，Vite 会把 API 请求代理到本地 8080。运行 `go test ./...` 检查采集和统计。
 
+## Linux 服务器部署
+
+推送 `v` 开头的 tag 会自动构建 Linux amd64 和 arm64 单文件二进制，并在 GitHub Releases 发布。前端文件已嵌入二进制，无需在服务器安装 Go 或 Node.js。也可以在 GitHub Actions 手动选择已有 tag 发布。
+
+在服务器下载仓库中的 `deploy.sh`，然后执行：
+
+```sh
+chmod +x deploy.sh
+sudo POWER_LISTEN=:8090 ./deploy.sh install v1.2.3
+```
+
+省略版本会安装最新 Release。安装后编辑 `/etc/default/power-monitor` 配置监听端口和 MQTT 参数，然后执行 `sudo systemctl restart power-monitor`。程序、服务和常用维护命令如下：
+
+```sh
+sudo ./deploy.sh update                 # 更新到最新 Release
+sudo ./deploy.sh update v1.2.3          # 安装指定版本
+sudo ./deploy.sh status                 # 查看服务状态
+sudo ./deploy.sh logs                   # 查看最近日志
+sudo ./deploy.sh uninstall              # 卸载服务和程序，保留配置与数据库
+```
+
+SQLite 数据库存放于 `/var/lib/power-monitor/power-monitor.db`。卸载保留数据库和 `/etc/default/power-monitor`，便于重新安装后继续使用。该部署脚本面向使用 systemd 的 Linux 服务器。
+
 ## 在网页中修改 MQTT
 
 从侧栏打开「设置」，即可读取和保存配置。任何能访问服务的客户端都可修改设置。

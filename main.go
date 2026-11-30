@@ -4,9 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"math/big"
 	"net/http"
@@ -29,6 +30,11 @@ var settingsSchema string
 
 //go:embed migrations/003.sql
 var tariffSchema string
+
+//go:embed web/dist
+var webFiles embed.FS
+
+var version = "dev"
 
 type service struct {
 	db     *sql.DB
@@ -133,7 +139,11 @@ func run() error {
 	mux.HandleFunc("PUT /api/settings/mqtt", manager.settings)
 	mux.HandleFunc("GET /api/settings/tariff", manager.tariffSettings)
 	mux.HandleFunc("PUT /api/settings/tariff", manager.tariffSettings)
-	mux.Handle("/", http.FileServer(http.Dir(env("POWER_WEB_ROOT", "web/dist"))))
+	webRoot, err := fs.Sub(webFiles, "web/dist")
+	if err != nil {
+		return err
+	}
+	mux.Handle("/", http.FileServer(http.FS(webRoot)))
 	server := &http.Server{Addr: env("POWER_LISTEN", ":8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
