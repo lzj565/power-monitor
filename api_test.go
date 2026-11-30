@@ -1,0 +1,101 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestTelemetryHistory(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "power.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	zone := time.FixedZone("UTC+8", 8*3600)
+	s := service{db, "test", zone, 300}
+	now := time.Now().In(zone)
+	today := now.Format(time.DateOnly)
+	yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
+	old := now.AddDate(0, 0, -2).Format(time.DateOnly)
+	events := []string{
+		fmt.Sprintf(`{"Time":"%sT00:20:00","ENERGY":{"Total":5033.966,"Today":3.223,"Yesterday":3.198,"Power":187},"DS18B20":{"Temperature":33.9},"TempUnit":"C"}`, today),
+		fmt.Sprintf(`{"Time":"%sT00:00:00","ENERGY":{"Today":0,"Power":0}}`, today),
+		fmt.Sprintf(`{"Time":"%sT23:50:00","ENERGY":{"Today":2.1}}`, yesterday),
+		fmt.Sprintf(`{"Time":"%sT23:50:00","ENERGY":{"Today":0}}`, old),
+	}
+	for _, event := range append(events, events[0]) {
+		if err := s.ingest([]byte(event), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ingest([]byte(`{"Time":"invalid"}`), now); err == nil {
+		t.Fatal("accepted invalid sample")
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM telemetry_samples").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("count %d: %v", count, err)
+	}
+	request := httptest.NewRequest("GET", "/api/energy/daily?days=7", nil)
+	recorder := httptest.NewRecorder()
+	s.daily(recorder, request)
+	var history struct{ Days []dayReading }
+	if err := json.Unmarshal(recorder.Body.Bytes(), &history); err != nil || len(history.Days) != 7 {
+		t.Fatalf("history %s: %v", recorder.Body, err)
+	}
+	for i, want := range []struct {
+		status string
+		kwh    float64
+	}{{"partial", 0}, {"complete", 3.198}, {"in_progress", 3.223}} {
+		day := history.Days[4+i]
+		if day.Status != want.status || day.Energy == nil || *day.Energy != want.kwh {
+			t.Fatalf("unexpected day: %+v", day)
+		}
+	}
+	recorder = httptest.NewRecorder()
+	s.power(recorder, request)
+	var points []powerPoint
+	if err := json.Unmarshal(recorder.Body.Bytes(), &points); err != nil || len(points) != 3 || points[1].Watts != nil {
+		t.Fatalf("power points %s: %v", recorder.Body, err)
+	}
+}
+
+func TestLateReadingCompletesDayAfterMeterReset(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "power.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	s := service{db: db, topic: "test", zone: time.UTC, period: 300}
+	day := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	for _, sample := range []string{
+		`{"Time":"2026-11-29T23:50:00","ENERGY":{"Total":5033.966,"Today":2.1}}`,
+		`{"Time":"2026-11-30T01:00:00","ENERGY":{"Total":0.07,"Today":0.07}}`,
+	} {
+		if err := s.ingest([]byte(sample), day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(status string, kwh float64) {
+		t.Helper()
+		got, err := s.readDay(t.Context(), day, false)
+		if err != nil || got.Status != status || got.Energy == nil || *got.Energy != kwh {
+			t.Fatalf("expected %s, %g kWh, got %+v: %v", status, kwh, got, err)
+		}
+	}
+	check("partial", 2.1)
+	if err := s.ingest([]byte(`{"Time":"2026-11-30T00:05:00","ENERGY":{"Total":0.01,"Yesterday":3.198}}`), day); err != nil {
+		t.Fatal(err)
+	}
+	check("complete", 3.198)
+}
