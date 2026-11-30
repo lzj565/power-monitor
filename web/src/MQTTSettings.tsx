@@ -1,13 +1,9 @@
 import { useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+import { RadioTower } from "lucide-react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 type Settings = {
   broker: string
@@ -35,22 +31,15 @@ const states = {
 const input =
   "min-w-0 rounded-md border bg-background px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
-async function request(
-  method: "GET" | "PUT",
-  credential: string,
-  body?: string
-) {
+async function request(method: "GET" | "PUT", body?: string) {
   const response = await fetch(endpoint, {
     method,
     body,
     headers: {
-      Authorization: "Bearer " + credential,
       "Content-Type": "application/json",
     },
     signal: AbortSignal.timeout(15000),
   })
-  if (response.status === 401) throw new Error("管理员令牌无效")
-  if (response.status === 503) throw new Error("服务端尚未启用配置接口")
   if (response.status === 400) {
     const result = await response.json().catch(() => null)
     const field = result?.field as keyof typeof fields | undefined
@@ -60,7 +49,7 @@ async function request(
   return response.json() as Promise<Settings>
 }
 
-export default function MQTTSettings({ token }: { token: string }) {
+export default function MQTTSettings() {
   const [config, setConfig] = useState<Settings>()
   const [password, setPassword] = useState("")
   const [clearPassword, setClearPassword] = useState(false)
@@ -69,7 +58,7 @@ export default function MQTTSettings({ token }: { token: string }) {
 
   useEffect(() => {
     let active = true
-    request("GET", token)
+    request("GET")
       .then((value) => {
         if (active) setConfig(value)
       })
@@ -79,7 +68,7 @@ export default function MQTTSettings({ token }: { token: string }) {
       })
     const timer = window.setInterval(async () => {
       try {
-        const latest = await request("GET", token)
+        const latest = await request("GET")
         if (active)
           setConfig(
             (current) => current && { ...current, status: latest.status }
@@ -92,7 +81,7 @@ export default function MQTTSettings({ token }: { token: string }) {
       active = false
       clearInterval(timer)
     }
-  }, [token])
+  }, [])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -104,7 +93,6 @@ export default function MQTTSettings({ token }: { token: string }) {
         setConfig(
           await request(
             "PUT",
-            token,
             JSON.stringify({
               broker,
               topic,
@@ -127,40 +115,55 @@ export default function MQTTSettings({ token }: { token: string }) {
     }
   }
 
+  function field(key: keyof typeof fields) {
+    if (!config) return null
+    return (
+      <label className="grid min-w-0 gap-1.5 text-sm">
+        {fields[key]}
+        <input
+          className={input}
+          type={key === "periodSeconds" ? "number" : "text"}
+          min={key === "periodSeconds" ? 1 : undefined}
+          required={key !== "username"}
+          value={Number.isNaN(config[key]) ? "" : config[key]}
+          onChange={(event) => {
+            const value =
+              key === "periodSeconds"
+                ? event.currentTarget.valueAsNumber
+                : event.currentTarget.value
+            setConfig({ ...config, [key]: value })
+          }}
+        />
+      </label>
+    )
+  }
+
   return (
-    <div className="max-w-2xl pt-3">
-      <Card>
-        <CardHeader>
-          <CardTitle>MQTT 设置</CardTitle>
-          <CardDescription>
-            {config ? states[config.status] : "正在读取配置"}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={submit} className="grid gap-4">
-            {config ? (
-              <>
-                {(Object.keys(fields) as Array<keyof typeof fields>).map(
-                  (key) => (
-                    <label className="grid gap-1.5 text-sm" key={key}>
-                      {fields[key]}
-                      <input
-                        className={input}
-                        type={key === "periodSeconds" ? "number" : "text"}
-                        min={key === "periodSeconds" ? 1 : undefined}
-                        required={key !== "username"}
-                        value={Number.isNaN(config[key]) ? "" : config[key]}
-                        onChange={(event) => {
-                          const value =
-                            key === "periodSeconds"
-                              ? event.currentTarget.valueAsNumber
-                              : event.currentTarget.value
-                          setConfig({ ...config, [key]: value })
-                        }}
-                      />
-                    </label>
-                  )
-                )}
+    <Card>
+      <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b">
+        <CardTitle className="flex items-center gap-3 text-xl">
+          <RadioTower
+            className="size-5 text-muted-foreground"
+            aria-hidden="true"
+          />
+          MQTT 配置
+        </CardTitle>
+        {config && <Badge variant="outline">{states[config.status]}</Badge>}
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit} className="grid gap-6">
+          {config ? (
+            <>
+              <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2">
+                <legend className="mb-3 font-semibold">连接与订阅</legend>
+                {field("broker")}
+                {field("clientId")}
+                {field("topic")}
+                {field("periodSeconds")}
+              </fieldset>
+              <fieldset className="grid min-w-0 gap-4 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2">
+                <legend className="px-1 font-semibold">连接凭据</legend>
+                {field("username")}
                 <label className="grid gap-1.5 text-sm">
                   密码
                   <input
@@ -188,23 +191,27 @@ export default function MQTTSettings({ token }: { token: string }) {
                     清除已保存的密码
                   </label>
                 )}
-              </>
-            ) : null}
-            <Button
-              className="justify-self-start"
-              type="submit"
-              disabled={busy || !config}
-            >
-              {busy ? "正在处理" : "保存配置"}
-            </Button>
-            {message && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {message}
-              </p>
-            )}
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+              </fieldset>
+            </>
+          ) : (
+            !message && (
+              <p className="text-sm text-muted-foreground">正在读取配置</p>
+            )
+          )}
+          <Button
+            className="justify-self-end"
+            type="submit"
+            disabled={busy || !config}
+          >
+            {busy ? "正在处理" : "保存配置"}
+          </Button>
+          {message && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {message}
+            </p>
+          )}
+        </form>
+      </CardContent>
+    </Card>
   )
 }

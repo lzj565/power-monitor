@@ -69,9 +69,7 @@ func (c tariffConfig) invalid() string {
 }
 
 func (m *mqttManager) tariffSettings(w http.ResponseWriter, r *http.Request) {
-	if !m.authorizeSettings(w, r) {
-		return
-	}
+	w.Header().Set("Cache-Control", "no-store")
 	preset := hangzhouTariff()
 	if r.Method == http.MethodGet {
 		config, err := readTariff(r.Context(), m.db)

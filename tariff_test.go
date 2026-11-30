@@ -22,12 +22,11 @@ func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
 		tariffSchema); err != nil {
 		t.Fatal(err)
 	}
-	m := mqttManager{db: db, token: "secret"}
-	request := func(method, token string, c *tariffConfig, status int) tariffConfig {
+	m := mqttManager{db: db}
+	request := func(method string, c *tariffConfig, status int) tariffConfig {
 		t.Helper()
 		raw, _ := json.Marshal(c)
 		req := httptest.NewRequest(method, "/api/settings/tariff", strings.NewReader(string(raw)))
-		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		m.tariffSettings(w, req)
 		if w.Code != status {
@@ -41,22 +40,21 @@ func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
 		}
 		return result.Config
 	}
-	request("GET", "wrong", nil, 401)
-	c := request("GET", "secret", nil, 200)
+	c := request("GET", nil, 200)
 	if c.PeakStart != "08:00" || c.PeakEnd != "22:00" || c.AnnualLimits[0] != 2760 || *c.ValleyPrices[2] != .588 {
 		t.Fatalf("bad preset: %+v", c)
 	}
 	c.PeakStart, c.PeakEnd = "22:00", "08:00"
-	request("PUT", "secret", &c, 200)
+	request("PUT", &c, 200)
 	bad := c
 	bad.PeakEnd = "24:00"
-	request("PUT", "secret", &bad, 400)
+	request("PUT", &bad, 400)
 	bad = c
 	bad.AnnualLimits = []float64{4800, 2760}
-	request("PUT", "secret", &bad, 400)
+	request("PUT", &bad, 400)
 	bad = c
 	bad.PeakPrices = []*float64{price(-.1), price(.2), price(.3)}
-	request("PUT", "secret", &bad, 400)
+	request("PUT", &bad, 400)
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +63,7 @@ func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.db = db
-	if saved := request("GET", "secret", nil, 200); saved.PeakStart != "22:00" || saved.PeakEnd != "08:00" {
+	if saved := request("GET", nil, 200); saved.PeakStart != "22:00" || saved.PeakEnd != "08:00" {
 		t.Fatalf("bad saved config: %+v", saved)
 	}
 	var count int

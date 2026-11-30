@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
+import { SunMoon } from "lucide-react"
 import {
   Card,
   CardContent,
@@ -22,33 +23,29 @@ const inputClass = "w-full min-w-0 rounded-md border bg-background px-2 py-2"
 
 async function request(
   method: "GET" | "PUT",
-  token: string,
   body?: string
 ): Promise<Settings> {
   const response = await fetch("/api/settings/tariff", {
     method,
     headers: {
-      Authorization: "Bearer " + token,
       "Content-Type": "application/json",
     },
     body,
     signal: AbortSignal.timeout(10000),
   })
-  if (response.status === 401) throw Error("管理员令牌无效")
-  if (response.status === 503) throw Error("服务端尚未启用设置")
   if (!response.ok)
     throw Error((await response.text()).trim() || "配置请求失败")
   return response.json() as Promise<Settings>
 }
 
-export default function TariffSettings({ token }: { token: string }) {
+export default function TariffSettings() {
   const [settings, setSettings] = useState<Settings>()
   const [status, setStatus] = useState("")
   const [busy, setBusy] = useState(false)
   const config = settings?.config
   useEffect(() => {
     let active = true
-    request("GET", token)
+    request("GET")
       .then((value) => {
         if (active) setSettings(value)
       })
@@ -59,7 +56,7 @@ export default function TariffSettings({ token }: { token: string }) {
     return () => {
       active = false
     }
-  }, [token])
+  }, [])
   function update(config: Config) {
     setSettings((current) => current && { ...current, config })
     setStatus("")
@@ -69,7 +66,7 @@ export default function TariffSettings({ token }: { token: string }) {
     setBusy(true)
     setStatus("")
     try {
-      setSettings(await request("PUT", token, JSON.stringify(config)))
+      setSettings(await request("PUT", JSON.stringify(config)))
       if (config) setStatus("峰谷电配置已保存")
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "配置请求失败")
@@ -78,18 +75,25 @@ export default function TariffSettings({ token }: { token: string }) {
     }
   }
   return (
-    <Card className="mt-3">
-      <CardHeader>
-        <CardTitle>峰谷电配置</CardTitle>
+    <Card>
+      <CardHeader className="gap-2 border-b">
+        <CardTitle className="flex items-center gap-3 text-xl">
+          <SunMoon
+            className="size-5 text-muted-foreground"
+            aria-hidden="true"
+          />
+          峰谷电配置
+        </CardTitle>
         <CardDescription>
           杭州低压一户一表居民预设。峰谷合计电量按自然年累进分档。
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form className="grid gap-4 text-sm" onSubmit={submit}>
+        <form className="grid gap-5 text-sm" onSubmit={submit}>
           {config ? (
             <>
-              <div className="grid max-w-md grid-cols-2 gap-3">
+              <fieldset className="grid min-w-0 gap-3 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2">
+                <legend className="px-1 font-semibold">峰谷时段</legend>
                 <label className="grid gap-2">
                   峰段开始
                   <input
@@ -114,77 +118,90 @@ export default function TariffSettings({ token }: { token: string }) {
                     }
                   />
                 </label>
-              </div>
-              <p className="text-muted-foreground">
-                谷段 {config.peakEnd}–
-                {config.peakEnd > config.peakStart ? "次日 " : ""}
-                {config.peakStart}
-                {config.peakStart > config.peakEnd && " · 峰段跨午夜"}
-              </p>
-              {[0, 1, 2].map((index) => (
-                <fieldset
-                  key={index}
-                  className="grid grid-cols-2 gap-3 rounded-lg border p-3 sm:grid-cols-3"
-                >
-                  <legend className="px-2">第 {index + 1} 档</legend>
-                  {index < 2 ? (
-                    <label className="col-span-2 grid gap-2 sm:col-span-1">
-                      年累计上限（kWh）
-                      <input
-                        className={inputClass}
-                        type="number"
-                        step="any"
-                        required
-                        min="0"
-                        value={
-                          Number.isNaN(config.annualLimits[index])
-                            ? ""
-                            : config.annualLimits[index]
-                        }
-                        onChange={(event) => {
-                          const limits = [...config.annualLimits]
-                          limits[index] = event.target.valueAsNumber
-                          update({ ...config, annualLimits: limits })
-                        }}
-                      />
-                    </label>
-                  ) : (
-                    <p className="col-span-2 self-end text-muted-foreground sm:col-span-1">
-                      超过第二档上限的部分
-                    </p>
-                  )}
-                  {(["peakPrices", "valleyPrices"] as const).map((key) => (
-                    <label className="grid gap-2" key={key}>
-                      {key === "peakPrices" ? "峰价" : "谷价"}（元/kWh）
-                      <input
-                        className={inputClass}
-                        type="number"
-                        step="any"
-                        required
-                        min="0"
-                        value={config[key][index] ?? ""}
-                        onChange={(event) => {
-                          const prices = [...config[key]]
-                          prices[index] =
-                            event.target.value === ""
-                              ? null
-                              : event.target.valueAsNumber
-                          update({ ...config, [key]: prices })
-                        }}
-                      />
-                    </label>
-                  ))}
-                </fieldset>
-              ))}
+                <p className="text-muted-foreground sm:col-span-2">
+                  谷段 {config.peakEnd}–
+                  {config.peakEnd > config.peakStart ? "次日 " : ""}
+                  {config.peakStart}
+                  {config.peakStart > config.peakEnd && " · 峰段跨午夜"}
+                </p>
+              </fieldset>
+              <section
+                aria-label="年度阶梯电价"
+                className="overflow-hidden rounded-lg border"
+              >
+                <h2 className="border-b bg-muted/40 px-4 py-3 font-semibold">
+                  年度阶梯电价
+                </h2>
+                {[0, 1, 2].map((index) => (
+                  <fieldset
+                    key={index}
+                    className="grid min-w-0 grid-cols-2 gap-3 border-b p-4 last:border-b-0 sm:grid-cols-[4rem_1.25fr_1fr_1fr] sm:items-end"
+                  >
+                    <legend className="sr-only">第 {index + 1} 档</legend>
+                    <span
+                      aria-hidden="true"
+                      className="col-span-2 self-center font-semibold sm:col-span-1"
+                    >
+                      第 {index + 1} 档
+                    </span>
+                    {index < 2 ? (
+                      <label className="col-span-2 grid gap-2 sm:col-span-1">
+                        年累计上限（kWh）
+                        <input
+                          className={inputClass}
+                          type="number"
+                          step="any"
+                          required
+                          min="0"
+                          value={
+                            Number.isNaN(config.annualLimits[index])
+                              ? ""
+                              : config.annualLimits[index]
+                          }
+                          onChange={(event) => {
+                            const limits = [...config.annualLimits]
+                            limits[index] = event.target.valueAsNumber
+                            update({ ...config, annualLimits: limits })
+                          }}
+                        />
+                      </label>
+                    ) : (
+                      <p className="col-span-2 self-end text-muted-foreground sm:col-span-1">
+                        超过第二档上限的部分
+                      </p>
+                    )}
+                    {(["peakPrices", "valleyPrices"] as const).map((key) => (
+                      <label className="grid gap-2" key={key}>
+                        {key === "peakPrices" ? "峰价" : "谷价"}（元/kWh）
+                        <input
+                          className={inputClass}
+                          type="number"
+                          step="any"
+                          required
+                          min="0"
+                          value={config[key][index] ?? ""}
+                          onChange={(event) => {
+                            const prices = [...config[key]]
+                            prices[index] =
+                              event.target.value === ""
+                                ? null
+                                : event.target.valueAsNumber
+                            update({ ...config, [key]: prices })
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </fieldset>
+                ))}
+              </section>
               <p className="text-muted-foreground">
                 多人口优惠、合表和不足一年的分档折算请以供电账户规则为准。
               </p>
             </>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || !config}>
-              {busy ? "正在处理" : "保存配置"}
-            </Button>
+          ) : (
+            !status && <p className="text-muted-foreground">正在读取配置</p>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
             {settings && (
               <Button
                 type="button"
@@ -195,6 +212,9 @@ export default function TariffSettings({ token }: { token: string }) {
                 恢复杭州预设
               </Button>
             )}
+            <Button type="submit" disabled={busy || !config}>
+              {busy ? "正在处理" : "保存配置"}
+            </Button>
           </div>
           {status && <p role="status">{status}</p>}
         </form>

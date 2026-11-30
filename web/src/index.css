@@ -67,6 +67,9 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
+    --chart-usage-daily: #858585;
+    --chart-usage-peak: #5c5c5c;
+    --chart-usage-valley: #b8b8b8;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -102,6 +105,9 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
+    --chart-usage-daily: #a0a0a0;
+    --chart-usage-peak: #747474;
+    --chart-usage-valley: #c7c7c7;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);

@@ -119,7 +119,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	manager := &mqttManager{db: db, zone: zone, token: os.Getenv("POWER_ADMIN_TOKEN"), ctx: ctx}
+	manager := &mqttManager{db: db, zone: zone, ctx: ctx}
 	manager.start(config, password)
 	defer manager.close()
 
