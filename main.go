@@ -113,10 +113,10 @@ func run() error {
 		}
 	}
 	config := mqttConfig{
-		Broker:   env("POWER_MQTT_BROKER", "tcp://10.0.0.6:1883"),
-		Topic:    env("POWER_MQTT_TOPIC", "tele/tasmota_886527/SENSOR"),
+		Broker:   os.Getenv("POWER_MQTT_BROKER"),
+		Topic:    os.Getenv("POWER_MQTT_TOPIC"),
 		ClientID: env("POWER_MQTT_CLIENT_ID", formatClientID(os.Hostname())),
-		Username: env("POWER_MQTT_USER", "lzj"),
+		Username: os.Getenv("POWER_MQTT_USER"),
 		Period:   period,
 	}
 	password := os.Getenv("POWER_MQTT_PASSWORD")

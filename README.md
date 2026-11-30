@@ -16,9 +16,9 @@ go run .
 
 | 环境变量 | 默认值 |
 |---|---|
-| `POWER_MQTT_BROKER` | `tcp://10.0.0.6:1883` |
-| `POWER_MQTT_TOPIC` | `tele/tasmota_886527/SENSOR` |
-| `POWER_MQTT_USER` | `lzj` |
+| `POWER_MQTT_BROKER` | 空（推荐启动后在网页中配置） |
+| `POWER_MQTT_TOPIC` | 空（推荐启动后在网页中配置） |
+| `POWER_MQTT_USER` | 空 |
 | `POWER_MQTT_CLIENT_ID` | `power-monitor-<主机名>`（无法获取主机名时为 `power-monitor`） |
 | `POWER_DB` | `./data/power-monitor.db` |
 | `POWER_TIMEZONE` | `Asia/Shanghai` |
@@ -58,10 +58,10 @@ SQLite 数据库存放于 `/var/lib/power-monitor/power-monitor.db`。卸载保�
 docker compose up -d --build
 ```
 
-打开 http://localhost:8080。可通过同目录 `.env` 或环境变量覆盖 `POWER_PORT`、`POWER_MQTT_BROKER`、`POWER_MQTT_TOPIC`、`POWER_MQTT_USER`、`POWER_MQTT_PASSWORD` 与 `POWER_MQTT_CLIENT_ID`（默认固定为 `power-monitor-docker`）。
+打开 http://localhost:8080，在侧栏「设置 → MQTT」中填写 Broker 与设备 Topic 即可开始采集。默认配置已内置在镜像中，无需在 `docker-compose.yaml` 填写环境变量；固定 `hostname` 后也会自动生成固定 `ClientID`。如需改对外端口，可通过同目录 `.env` 覆盖 `POWER_PORT`（默认 `8080`）。
 
 - **持久化目录**：SQLite 启用了 WAL 模式（包含 `.db`、`.db-wal`、`.db-shm`），默认通过命名卷 `power-monitor-data` 挂载整个 `/data` 目录；切勿只挂载单个 `.db` 文件。若改为宿主机目录 `./data:/data`，请提前确保宿主机目录对容器内 UID `1000` 可写（`mkdir -p data && chown 1000:1000 data`）。
-- **同机 MQTT Broker**：若 Broker 运行在宿主机 `127.0.0.1:1883`，请将 `POWER_MQTT_BROKER` 改为宿主机局域网 IP、`host.docker.internal` 或改用 `network_mode: host`。
+- **同机 MQTT Broker**：若 Broker 运行在宿主机 `127.0.0.1:1883`，网页端 Broker 地址请填写宿主机局域网 IP、`tcp://host.docker.internal:1883`，或将 Compose 改为 `network_mode: host`。
 
 ## 在网页中修改 MQTT
 

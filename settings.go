@@ -46,8 +46,10 @@ func (m *mqttManager) reader() service {
 func (m *mqttManager) close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.cancel()
-	<-m.done
+	if m.cancel != nil {
+		m.cancel()
+		<-m.done
+	}
 }
 
 func (m *mqttManager) start(config mqttConfig, password string) {
@@ -59,6 +61,11 @@ func (m *mqttManager) start(config mqttConfig, password string) {
 	done := make(chan struct{})
 	status := new(atomic.Int32)
 	m.config, m.password, m.status, m.cancel, m.done = config, password, status, cancel, done
+	if strings.TrimSpace(config.Broker) == "" || strings.TrimSpace(config.Topic) == "" {
+		status.Store(3)
+		close(done)
+		return
+	}
 	s := service{m.db, config.Topic, m.zone, config.Period}
 	go func() {
 		defer close(done)
@@ -183,5 +190,5 @@ func (m *mqttManager) writeSettings(w http.ResponseWriter) {
 		mqttConfig
 		HasPassword bool   `json:"hasPassword"`
 		Status      string `json:"status"`
-	}{m.config, m.password != "", []string{"connecting", "subscribed", "retrying"}[m.status.Load()]}, nil)
+	}{m.config, m.password != "", []string{"connecting", "subscribed", "retrying", "unconfigured"}[m.status.Load()]}, nil)
 }

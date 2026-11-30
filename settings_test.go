@@ -79,3 +79,29 @@ func TestMQTTSettingsAndPassword(t *testing.T) {
 	}
 	readPassword("")
 }
+
+func TestMQTTUnconfiguredState(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "power.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema + settingsSchema); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m := &mqttManager{db: db, zone: time.UTC, ctx: ctx}
+	m.start(mqttConfig{ClientID: "power-monitor", Period: 300}, "")
+	defer m.close()
+
+	r := httptest.NewRequest("GET", "/api/settings/mqtt", nil)
+	w := httptest.NewRecorder()
+	m.settings(w, r)
+	if w.Code != 200 {
+		t.Fatalf("status %d, want 200: %s", w.Code, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), `"status":"unconfigured"`) {
+		t.Fatalf("expected unconfigured status, got %s", w.Body.String())
+	}
+}

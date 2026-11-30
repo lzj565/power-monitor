@@ -103,12 +103,13 @@ install_or_update() {
     install -d -m 0755 /etc
     cat > "$env_file" <<EOF
 # power-monitor 环境配置（修改后执行 sudo systemctl restart power-monitor 生效）
+# MQTT 参数默认留空，推荐启动后直接在网页「设置 -> MQTT」中配置；如需预设可取消注释：
 POWER_LISTEN=${POWER_LISTEN:-:8080}
 POWER_TIMEZONE=Asia/Shanghai
 POWER_PERIOD_SECONDS=300
-POWER_MQTT_BROKER=tcp://10.0.0.6:1883
-POWER_MQTT_TOPIC=tele/tasmota_886527/SENSOR
-POWER_MQTT_USER=lzj
+# POWER_MQTT_BROKER=tcp://192.168.1.10:1883
+# POWER_MQTT_TOPIC=tele/tasmota_xxxxxx/SENSOR
+# POWER_MQTT_USER=
 # POWER_MQTT_PASSWORD=
 # 默认自动使用 power-monitor-<主机名>，通常无需显式配置；如需固定可取消注释：
 # POWER_MQTT_CLIENT_ID=power-monitor-home

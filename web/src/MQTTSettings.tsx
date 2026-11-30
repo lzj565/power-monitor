@@ -12,7 +12,7 @@ type Settings = {
   username: string
   periodSeconds: number
   hasPassword: boolean
-  status: "connecting" | "subscribed" | "retrying"
+  status: "connecting" | "subscribed" | "retrying" | "unconfigured"
 }
 
 const endpoint = "/api/settings/mqtt"
@@ -27,6 +27,12 @@ const states = {
   connecting: "正在连接",
   subscribed: "已订阅",
   retrying: "连接或订阅失败，正在重试",
+  unconfigured: "未配置",
+}
+const placeholders: Partial<Record<keyof typeof fields, string>> = {
+  broker: "例如 tcp://192.168.1.10:1883",
+  topic: "例如 tele/tasmota_xxxxxx/SENSOR",
+  username: "可选，匿名连接可留空",
 }
 const input =
   "min-w-0 rounded-md border bg-background px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -125,6 +131,7 @@ export default function MQTTSettings() {
           type={key === "periodSeconds" ? "number" : "text"}
           min={key === "periodSeconds" ? 1 : undefined}
           required={key !== "username"}
+          placeholder={placeholders[key]}
           value={Number.isNaN(config[key]) ? "" : config[key]}
           onChange={(event) => {
             const value =
