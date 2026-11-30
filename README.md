@@ -39,25 +39,69 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o pow
 
 ## Docker 部署（Alpine）
 
-推送 `v` 开头的 tag（或在 GitHub Actions 手动触发 `Release`）会自动构建 `linux/amd64` 与 `linux/arm64` 多架构 Alpine 镜像并推送到 `ghcr.io/lzj565/power-monitor`。仓库提供 [Dockerfile](Dockerfile) 与 [docker-compose.yaml](docker-compose.yaml)：
+推送 `v` 开头的 tag（或在 GitHub Actions 手动触发 `Release`）会自动构建 `linux/amd64` 与 `linux/arm64` 多架构 Alpine 镜像并推送到 `ghcr.io/lzj565/power-monitor`。仓库提供 [Dockerfile](Dockerfile) 与 [docker-compose.yaml](docker-compose.yaml)。
+
+首次安装时，在项目目录创建数据目录并将它交给镜像使用的 UID/GID `1000:1000`：
+
+```sh
+mkdir -p data
+sudo chown 1000:1000 data
+sudo chmod 750 data
+docker compose pull
+docker compose up -d
+```
+
+默认宿主机目录为 `./data`。如需自定义，在同目录的 `.env` 中设置 `POWER_DATA_DIR=/srv/power-monitor/data`。首次安装时请将上面命令中的 `data` 替换为该路径，并对该目录设置相同的属主和权限。挂载源目录相对于 `docker-compose.yaml` 所在目录解析。
+
+如需本地从源码构建镜像，可在 `docker-compose.yaml` 中取消注释 `build` 后执行 `docker compose up -d --build`。
+
+SQLite 数据库和 `config.json` 都存放在 `data/`，该目录由 Compose 直接挂载到容器的 `/data`。重建或升级容器时设置和采样数据会保留。请备份整个 `data/` 目录。
+
+更新已有的 bind mount 部署时，在项目目录执行以下命令即可，无需重复初始化数据目录的属主和权限：
 
 ```sh
 docker compose pull
 docker compose up -d
 ```
 
-如需本地从源码构建镜像，可在 `docker-compose.yaml` 中取消注释 `build` 后执行 `docker compose up -d --build`。
+从旧版 Compose 命名卷迁移时，先在项目目录执行以下命令。它会先停止容器，并在发现 `data/` 已有任何文件时中止，避免覆盖现有内容。复制只读挂载旧卷，原卷会保留。
 
-打开 http://localhost:8080，在侧栏「设置 → MQTT」中填写 Broker 与设备 Topic 即可开始采集。默认配置已内置在镜像中，无需在 `docker-compose.yaml` 填写环境变量；固定 `hostname` 后也会自动生成固定 `ClientID`。如需改对外端口，可通过同目录 `.env` 覆盖 `POWER_PORT`（默认 `8080`）。
+默认目标目录是 `./data`。如果配置了 `POWER_DATA_DIR`，请在下面命令中将 `data` 和 `"$PWD/data"` 替换为相应的宿主机路径。
 
-- **持久化目录**：SQLite 启用了 WAL 模式（包含 `.db`、`.db-wal`、`.db-shm`），默认通过命名卷 `power-monitor-data` 挂载整个 `/data` 目录；切勿只挂载单个 `.db` 文件。若改为宿主机目录 `./data:/data`，请提前确保宿主机目录对容器内 UID `1000` 可写（`mkdir -p data && chown 1000:1000 data`）。
-- **同机 MQTT Broker**：若 Broker 运行在宿主机 `127.0.0.1:1883`，网页端 Broker 地址请填写宿主机局域网 IP、`tcp://host.docker.internal:1883`，或将 Compose 改为 `network_mode: host`。
+```sh
+docker compose down
+mkdir -p data
+sudo chown 1000:1000 data
+sudo chmod 750 data
+docker volume ls --format '{{.Name}}' --filter name=power-monitor-data
+```
+
+将上一步查到的旧卷名填入下方命令；默认 Compose 项目名下通常是 `power-monitor_power-monitor-data`。
+
+```sh
+docker run --rm \
+  -v power-monitor_power-monitor-data:/from:ro \
+  -v "$PWD/data":/to \
+  alpine sh -c 'test -z "$(find /to -mindepth 1 -print -quit)" && cp -a /from/. /to/'
+docker compose up -d
+```
+
+打开 http://localhost:8080，在侧栏「设置 → MQTT」中填写 Broker、设备 Topic 和所需的连接凭据。Broker 地址填写 `10.0.0.6:1883` 这样的主机地址和端口，不需要协议前缀。镜像里的 MQTT 连接参数默认为空，请在运行后通过设置页配置。镜像构建只接收所需源码和依赖清单，本地环境文件及数据库留在运行环境中。
+
+Compose 默认只在宿主机的 `127.0.0.1:8080` 发布端口。同目录 `.env` 可设置 `POWER_PORT`，或用 `POWER_BIND` 指定受信任的监听地址。设置接口可直接修改 MQTT 连接参数，远程访问可通过 SSH 隧道或带认证的反向代理。
+
+私有 GHCR 镜像需要在服务器上先登录 `ghcr.io`，使用有镜像读取权限的凭据，然后执行上述 Compose 命令。
+
+在 MQTT 设置页点击「发现设备主题」，服务会监听 Tasmota 常见的 `tele/+/SENSOR` 主题 30 秒，并列出收到电量上报的设备。选择主题后保存配置即可开始采集。如果设备没有在监听期间上报，仍可手动填写主题。Tasmota 默认格式为 `tele/<设备 Topic>/SENSOR`，可在设备控制台输入 `Topic` 查看设备名；自定义了 `FullTopic` 时请使用实际发布的主题。
+
+- **持久化目录**：`${POWER_DATA_DIR:-./data}:/data` 挂载整个数据目录，其中包含 SQLite 数据库及 MQTT、峰谷电配置文件 `config.json`。切勿只挂载单个数据库文件。若容器提示无写权限，请按 Docker 主机上该镜像运行用户的 UID/GID 为数据目录配置写入权限。
+- **同机 MQTT Broker**：若 Broker 运行在宿主机 `127.0.0.1:1883`，容器无法通过自身的 `127.0.0.1` 访问它。网页端请填写宿主机局域网 IP 和端口，例如 `10.0.0.6:1883`。
 
 ## 在网页中修改 MQTT
 
 从侧栏打开「设置」，即可读取和保存配置。任何能访问服务的客户端都可修改设置。
 
-首次打开设置显示环境变量和默认值。保存后配置优先从 SQLite 读取，连接自动按新配置重新建立。Broker 地址格式为 `tcp://主机:端口` 或 `ssl://主机:端口`。密码保存在 SQLite 中，新建数据库仅当前用户可读写。对既有数据库、WAL 文件和备份也应限制文件访问。
+设置页保存的 MQTT 和峰谷电配置会写入 `data/config.json`，重启和容器更新后自动读取。MQTT 密码保存在此文件中，请限制数据目录及其备份的访问权限。
 
 ## 导航与峰谷电配置
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -30,7 +30,7 @@ const states = {
   unconfigured: "未配置",
 }
 const placeholders: Partial<Record<keyof typeof fields, string>> = {
-  broker: "例如 tcp://192.168.1.10:1883",
+  broker: "例如 10.0.0.6:1883",
   topic: "例如 tele/tasmota_xxxxxx/SENSOR",
   username: "可选，匿名连接可留空",
 }
@@ -49,7 +49,10 @@ async function request(method: "GET" | "PUT", body?: string) {
   if (response.status === 400) {
     const result = await response.json().catch(() => null)
     const field = result?.field as keyof typeof fields | undefined
-    throw new Error("请检查" + (field ? (fields[field] ?? "密码") : "表单内容"))
+    throw new Error(
+      result?.message ??
+        "请检查" + (field ? (fields[field] ?? "密码") : "表单内容")
+    )
   }
   if (!response.ok) throw new Error("配置请求失败")
   return response.json() as Promise<Settings>
@@ -61,31 +64,36 @@ export default function MQTTSettings() {
   const [clearPassword, setClearPassword] = useState(false)
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  const [topics, setTopics] = useState<string[]>()
+  const scan = useRef<AbortController | null>(null)
+  const [identity, setIdentity] = useState<Settings>()
 
   useEffect(() => {
     let active = true
-    request("GET")
-      .then((value) => {
-        if (active) setConfig(value)
-      })
-      .catch((error) => {
-        if (active)
-          setMessage(error instanceof Error ? error.message : "无法读取配置")
-      })
-    const timer = window.setInterval(async () => {
+    let timer: number
+    async function poll() {
       try {
         const latest = await request("GET")
-        if (active)
-          setConfig(
-            (current) => current && { ...current, status: latest.status }
+        if (active) {
+          setIdentity((current) => current ?? latest)
+          setConfig((current) =>
+            current ? { ...current, status: latest.status } : latest
           )
+          setOffline(false)
+        }
       } catch {
-        if (active) setMessage("暂时无法读取连接状态")
+        if (active) setOffline(true)
+      } finally {
+        if (active) timer = window.setTimeout(poll, 5000)
       }
-    }, 5000)
+    }
+    void poll()
     return () => {
       active = false
-      clearInterval(timer)
+      clearTimeout(timer)
+      scan.current?.abort()
     }
   }, [])
 
@@ -96,20 +104,20 @@ export default function MQTTSettings() {
     try {
       if (config) {
         const { broker, topic, clientId, username, periodSeconds } = config
-        setConfig(
-          await request(
-            "PUT",
-            JSON.stringify({
-              broker,
-              topic,
-              clientId,
-              username,
-              periodSeconds,
-              password,
-              clearPassword,
-            })
-          )
+        const saved = await request(
+          "PUT",
+          JSON.stringify({
+            broker,
+            topic,
+            clientId,
+            username,
+            periodSeconds,
+            password,
+            clearPassword,
+          })
         )
+        setIdentity(saved)
+        setConfig(saved)
         setPassword("")
         setClearPassword(false)
         setMessage("配置已保存")
@@ -118,6 +126,39 @@ export default function MQTTSettings() {
       setMessage(error instanceof Error ? error.message : "请求失败")
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function discover() {
+    if (!config) return
+    const controller = new AbortController()
+    scan.current = controller
+    setScanning(true)
+    setTopics(undefined)
+    setMessage("")
+    try {
+      const response = await fetch(endpoint + "/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          broker: config.broker,
+          username: config.username,
+          password,
+          clearPassword,
+        }),
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(45000),
+        ]),
+      })
+      if (!response.ok)
+        throw new Error((await response.text()).trim() || "发现设备失败")
+      setTopics(await response.json())
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setMessage(error instanceof Error ? error.message : "发现设备失败")
+    } finally {
+      if (!controller.signal.aborted) setScanning(false)
     }
   }
 
@@ -139,6 +180,7 @@ export default function MQTTSettings() {
                 ? event.currentTarget.valueAsNumber
                 : event.currentTarget.value
             setConfig({ ...config, [key]: value })
+            if (key === "broker" || key === "username") setTopics(undefined)
           }}
         />
       </label>
@@ -161,14 +203,45 @@ export default function MQTTSettings() {
         <form onSubmit={submit} className="grid gap-6">
           {config ? (
             <>
-              <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2">
+              <fieldset
+                disabled={scanning || busy}
+                className="grid min-w-0 gap-4 sm:grid-cols-2"
+              >
                 <legend className="mb-3 font-semibold">连接与订阅</legend>
                 {field("broker")}
                 {field("clientId")}
                 {field("topic")}
                 {field("periodSeconds")}
+                <div className="grid justify-items-start gap-2 sm:col-span-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={discover}
+                    disabled={!config.broker}
+                  >
+                    {scanning ? "正在监听设备上报（30 秒）" : "发现设备主题"}
+                  </Button>
+                  {topics?.map((topic) => (
+                    <Button
+                      key={topic}
+                      type="button"
+                      variant="outline"
+                      onClick={() => setConfig({ ...config, topic })}
+                    >
+                      {topic}
+                    </Button>
+                  ))}
+                  {topics?.length === 0 && (
+                    <p role="status" className="text-sm">
+                      监听期间未收到电量上报。可手动填写主题，或在设备上报时重试。
+                    </p>
+                  )}
+                </div>
               </fieldset>
-              <fieldset className="grid min-w-0 gap-4 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2">
+              <fieldset
+                disabled={scanning || busy}
+                className="grid min-w-0 gap-4 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2"
+              >
                 <legend className="px-1 font-semibold">连接凭据</legend>
                 {field("username")}
                 <label className="grid gap-1.5 text-sm">
@@ -180,7 +253,12 @@ export default function MQTTSettings() {
                     value={password}
                     disabled={clearPassword}
                     placeholder={
-                      config.hasPassword ? "留空保留当前密码" : "可留空"
+                      config.hasPassword
+                        ? config.broker === identity?.broker &&
+                          config.username === identity?.username
+                          ? "留空保留当前密码"
+                          : "请输入新目标的密码或勾选无密码连接"
+                        : "可留空"
                     }
                     onChange={(event) => setPassword(event.target.value)}
                   />
@@ -195,7 +273,7 @@ export default function MQTTSettings() {
                         setPassword("")
                       }}
                     />
-                    清除已保存的密码
+                    使用无密码连接（保存后清除原密码）
                   </label>
                 )}
               </fieldset>
@@ -208,10 +286,15 @@ export default function MQTTSettings() {
           <Button
             className="justify-self-end"
             type="submit"
-            disabled={busy || !config}
+            disabled={busy || scanning || !config}
           >
             {busy ? "正在处理" : "保存配置"}
           </Button>
+          {offline && (
+            <p role="status" className="text-sm">
+              无法读取连接状态，正在重试
+            </p>
+          )}
           {message && (
             <p role="status" className="text-sm text-muted-foreground">
               {message}

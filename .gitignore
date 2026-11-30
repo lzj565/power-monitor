@@ -28,6 +28,10 @@ go.work.sum
 
 # env file
 .env
+.env.*
+*.env
+*.env.*
+!power-monitor.env.example
 
 # Editor/IDE
 # .idea/
@@ -35,3 +39,10 @@ go.work.sum
 
 # Local telemetry database
 /data/
+
+# Runtime files when POWER_DATA_DIR points elsewhere in this checkout
+config.json
+.config-*
+*.db
+*.db-shm
+*.db-wal

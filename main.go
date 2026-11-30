@@ -41,6 +41,7 @@ type service struct {
 	topic  string
 	zone   *time.Location
 	period int64
+	tariff tariffConfig
 }
 
 func env(name, fallback string) string {
@@ -120,27 +121,28 @@ func run() error {
 		Period:   period,
 	}
 	password := os.Getenv("POWER_MQTT_PASSWORD")
-	var saved mqttConfig
-	var savedPassword string
-	err = db.QueryRow("SELECT broker,topic,client_id,username,password,period FROM mqtt_settings WHERE id=1").
-		Scan(&saved.Broker, &saved.Topic, &saved.ClientID, &saved.Username, &savedPassword, &saved.Period)
-	if err == nil {
-		config, password = saved, savedPassword
-	} else if err != sql.ErrNoRows {
+	configPath := filepath.Join(filepath.Dir(path), "config.json")
+	saved, err := loadConfig(configPath, db, storedMQTT{config, password})
+	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	manager := &mqttManager{db: db, zone: zone, ctx: ctx}
-	manager.start(config, password)
+	manager := &mqttManager{db: db, zone: zone, ctx: ctx, configPath: configPath, tariff: saved.Tariff}
+	manager.start(saved.MQTT.mqttConfig, saved.MQTT.Password)
 	defer manager.close()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/summary", func(w http.ResponseWriter, r *http.Request) { manager.reader().summary(w, r) })
 	mux.HandleFunc("GET /api/energy/daily", func(w http.ResponseWriter, r *http.Request) { manager.reader().daily(w, r) })
+	mux.HandleFunc("GET /api/energy/months", func(w http.ResponseWriter, r *http.Request) { manager.reader().months(w, r) })
+	mux.HandleFunc("GET /api/energy/monthly", func(w http.ResponseWriter, r *http.Request) { manager.reader().monthly(w, r) })
 	mux.HandleFunc("GET /api/energy/time-of-use", func(w http.ResponseWriter, r *http.Request) { manager.reader().timeOfUse(w, r) })
 	mux.HandleFunc("GET /api/energy/hourly", func(w http.ResponseWriter, r *http.Request) { manager.reader().hourly(w, r) })
+	mux.HandleFunc("GET /api/energy/intervals", func(w http.ResponseWriter, r *http.Request) { manager.reader().intervalUsage(w, r) })
 	mux.HandleFunc("GET /api/power/today", func(w http.ResponseWriter, r *http.Request) { manager.reader().power(w, r) })
+	mux.HandleFunc("GET /api/power/history", func(w http.ResponseWriter, r *http.Request) { manager.reader().power(w, r) })
+	mux.HandleFunc("POST /api/settings/mqtt/discover", manager.discover)
 	mux.HandleFunc("GET /api/settings/mqtt", manager.settings)
 	mux.HandleFunc("PUT /api/settings/mqtt", manager.settings)
 	mux.HandleFunc("GET /api/settings/tariff", manager.tariffSettings)

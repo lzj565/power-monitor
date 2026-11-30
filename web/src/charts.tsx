@@ -6,46 +6,40 @@ import type { Day, Point, UsageDay } from "./App"
 
 const dayStatus = { complete: "完整", partial: "部分数据", in_progress: "进行中", missing: "缺失" }
 
-export function DailyChart({ days }: { days: Day[] }) {
+type UsagePoint = Day | { date: string; energyKwh: number | null; detail: string }
+
+export function DailyChart({ days, bar, monthly, intraday }: { days: UsagePoint[]; bar: boolean; monthly: boolean; intraday: boolean }) {
   const gradientId = useId()
+  const Chart = bar ? BarChart : AreaChart
   return (
-    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ energyKwh: { label: "用电量（kWh）", color: "var(--chart-usage-daily)" } }}>
-      <AreaChart accessibilityLayer data={days} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-        <defs>
-          <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="var(--color-energyKwh)" stopOpacity={0.42} />
-            <stop offset="100%" stopColor="var(--color-energyKwh)" stopOpacity={0.04} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
-        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={10} tickFormatter={(date: string) => date.slice(5)} minTickGap={16} />
-        <YAxis width={40} tickLine={false} axisLine={false} />
-        <ChartTooltip filterNull={false} cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }} content={<ChartTooltipContent indicator="line" labelFormatter={(date, payload) => {
-          const reading = payload[0]?.payload as Day | undefined
-          return reading ? date + " · " + dayStatus[reading.status] : date
+    <ChartContainer className="h-56 w-full sm:h-64" config={{ energyKwh: { label: "用电量（kWh）", color: "var(--chart-usage-daily)" } }}>
+      <Chart accessibilityLayer data={days} margin={{ top: 12, right: 14 }}>
+        <defs><linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="5%" stopColor="var(--color-energyKwh)" stopOpacity={0.35} />
+          <stop offset="95%" stopColor="var(--color-energyKwh)" stopOpacity={0.03} />
+        </linearGradient></defs>
+        <CartesianGrid vertical={false} strokeDasharray="3 4" />
+        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={10} minTickGap={16}
+          tickFormatter={(date: string) => intraday ? date.slice(5,16).replace("T"," ") : monthly ? date : date.slice(5)} />
+        <YAxis width={48} tickLine={false} axisLine={false} />
+        <ChartTooltip filterNull={false} content={<ChartTooltipContent indicator="line" labelFormatter={(date, payload) => {
+          const point = payload[0]?.payload as UsagePoint | undefined
+          return [intraday && point ? "" : date, point && ("detail" in point ? point.detail : dayStatus[point.status])].filter(Boolean).join(" · ")
         }} />} />
-        <Area
-          type="monotone"
-          dataKey="energyKwh"
-          stroke="var(--color-energyKwh)"
-          strokeWidth={2}
-          fill={`url(#${gradientId})`}
-          fillOpacity={1}
-          dot={{ r: 2, fill: "var(--color-energyKwh)", strokeWidth: 0 }}
-          connectNulls={false}
-          isAnimationActive={false}
-        />
-      </AreaChart>
+        {bar
+          ? <Bar dataKey="energyKwh" fill="var(--color-energyKwh)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+          : <Area dataKey="energyKwh" stroke="var(--color-energyKwh)" strokeWidth={2} type="monotone" fill={`url(#${gradientId})`} dot={days.filter(day => day.energyKwh != null).length === 1 ? { r: 3 } : false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />}
+      </Chart>
     </ChartContainer>
   )
 }
 
-export function PowerChart({ data }: { data: Point[] }) {
+export function PowerChart({ data, multiDay, hourlyPeak }: { data: Point[]; multiDay: boolean; hourlyPeak: boolean }) {
   const gradientId = useId()
   const points = data.map((point) => ({
     ...point,
     timestamp: Date.parse(point.time),
-    clock: point.time.slice(11, 19),
+    clock: point.time.slice(0, 19).replace("T", " "),
   }))
   const readings = points.filter((point) => point.watts != null)
   const ticks = readings
@@ -53,7 +47,7 @@ export function PowerChart({ data }: { data: Point[] }) {
     .map((point) => point.timestamp)
 
   return (
-    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: "功率（W）", color: "var(--chart-usage-daily)" } }}>
+    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: hourlyPeak ? "每小时最高功率（W）" : "功率（W）", color: "var(--chart-usage-daily)" } }}>
       <AreaChart accessibilityLayer data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
@@ -70,7 +64,15 @@ export function PowerChart({ data }: { data: Point[] }) {
           tickLine={false}
           axisLine={false}
           tickMargin={10}
-          tickFormatter={(tick: number) => points.find((point) => point.timestamp === tick)?.clock.slice(0, 5) ?? ""}
+          tickFormatter={(tick: number, index: number) => {
+            const clock = points.find(point => point.timestamp === tick)?.clock
+            if (!clock) return ""
+            if (multiDay) return clock.slice(5, 10)
+            const previous = points.find(point => point.timestamp === ticks[index - 1])?.clock
+            return previous && previous.slice(0, 10) !== clock.slice(0, 10)
+              ? clock.slice(5, 16)
+              : clock.slice(11, 16)
+          }}
         />
         <YAxis width={48} tickLine={false} axisLine={false} />
         <ChartTooltip

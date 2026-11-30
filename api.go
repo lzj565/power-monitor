@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -70,25 +71,27 @@ func respond(w http.ResponseWriter, value any, err error) {
 func (s service) daily(w http.ResponseWriter, r *http.Request) {
 	days := 7
 	switch r.URL.Query().Get("days") {
-	case "", "7":
+	case "", "7", "month":
 	case "30":
 		days = 30
 	default:
-		http.Error(w, "days must be 7 or 30", http.StatusBadRequest)
+		http.Error(w, "days must be 7, 30 or month", http.StatusBadRequest)
 		return
 	}
 	now := time.Now().In(s.zone)
-	readings := make([]dayReading, 0, days)
+	start := now.AddDate(0, 0, 1-days)
+	if r.URL.Query().Get("days") == "month" {
+		start = now.AddDate(0, 0, 1-now.Day())
+	}
+	readings, err := s.rangeDays(r.Context(), start, now, now)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
 	counts := map[string]int{"complete": 0, "partial": 0, "in_progress": 0, "missing": 0}
 	var complete, available *float64
-	for i := days - 1; i >= 0; i-- {
-		d, err := s.readDay(r.Context(), now.AddDate(0, 0, -i), i == 0)
-		if err != nil {
-			respond(w, nil, err)
-			return
-		}
+	for _, d := range readings {
 		counts[d.Status]++
-		readings = append(readings, d)
 		if d.Energy != nil {
 			if available == nil {
 				available = new(float64)
@@ -103,6 +106,85 @@ func (s service) daily(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(w, map[string]any{"days": readings, "counts": counts, "completeKwh": complete, "availableKwh": available}, nil)
+}
+
+func (s service) rangeDays(ctx context.Context, start, end, now time.Time) ([]dayReading, error) {
+	today := now.Format(time.DateOnly)
+	rows, err := s.db.QueryContext(ctx, `WITH RECURSIVE dates(day) AS (
+	VALUES (?) UNION ALL SELECT date(day,'+1 day') FROM dates WHERE day < ?
+	) SELECT day,
+	(SELECT today_energy_mwh/1000000.0 FROM telemetry_samples WHERE topic=? AND sample_day=day
+	 AND today_energy_mwh IS NOT NULL ORDER BY sampled_at_utc DESC,id DESC LIMIT 1),
+	CASE WHEN day < ? THEN (SELECT yesterday_energy_mwh/1000000.0 FROM telemetry_samples WHERE topic=? AND sample_day=date(day,'+1 day')
+	 AND yesterday_energy_mwh IS NOT NULL ORDER BY sampled_at_utc DESC,id DESC LIMIT 1) END FROM dates ORDER BY day`, start.Format(time.DateOnly), end.Format(time.DateOnly), s.topic, today, s.topic)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []dayReading
+	for rows.Next() {
+		d := dayReading{Status: "missing"}
+		var complete *float64
+		if err := rows.Scan(&d.Date, &d.Energy, &complete); err != nil {
+			return nil, err
+		}
+		switch {
+		case complete != nil:
+			d.Status, d.Energy = "complete", complete
+		case d.Energy != nil && d.Date == today:
+			d.Status = "in_progress"
+		case d.Energy != nil:
+			d.Status = "partial"
+		}
+		result = append(result, d)
+	}
+	return result, rows.Err()
+}
+
+func (s service) monthly(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().In(s.zone)
+	month := r.URL.Query().Get("month")
+	if month == "" {
+		month = now.Format("2006-01")
+	}
+	start, err := time.ParseInLocation("2006-01", month, s.zone)
+	if err != nil || start.After(now) {
+		http.Error(w, "invalid month", 400)
+		return
+	}
+	end := start.AddDate(0, 1, -1)
+	if end.After(now) {
+		end = now
+	}
+	days, err := s.rangeDays(r.Context(), start.AddDate(0, -1, 0), end, now)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	priorDays := start.AddDate(0, 0, -1).Day()
+	var available *float64
+	var paired, previous float64
+	var pairs, observed int
+	for i, d := range days[priorDays:] {
+		if d.Energy != nil {
+			if available == nil {
+				available = new(float64)
+			}
+			*available += *d.Energy
+			observed++
+		}
+		if i < priorDays && d.Status == "complete" && days[i].Status == "complete" {
+			pairs++
+			paired += *d.Energy
+			previous += *days[i].Energy
+		}
+	}
+	var change *float64
+	if previous > 0 {
+		v := (paired - previous) / previous * 100
+		change = &v
+	}
+	respond(w, map[string]any{"month": month, "availableKwh": available, "observedDays": observed, "elapsedDays": end.Day(), "pairedDays": pairs, "changePercent": change}, nil)
 }
 
 func (s service) summary(w http.ResponseWriter, r *http.Request) {
@@ -145,10 +227,8 @@ func (s service) summary(w http.ResponseWriter, r *http.Request) {
 	}
 	yesterday, err := s.readDay(ctx, now.AddDate(0, 0, -1), false)
 	var tariffPeriod *string
-	config, tariffErr := readTariff(ctx, s.db)
-	if tariffErr != nil {
-		log.Printf("read current tariff: %v", tariffErr)
-	} else if message := config.invalid(); message != "" {
+	config := s.tariff
+	if message := config.invalid(); message != "" {
 		log.Printf("invalid current tariff: %s", message)
 	} else {
 		period := "valley"
@@ -169,10 +249,47 @@ type powerPoint struct {
 }
 
 func (s service) power(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT sampled_at_utc,power_w FROM (
+	now := time.Now().In(s.zone)
+	day := now.Format(time.DateOnly)
+	queryParams := r.URL.Query()
+	period := queryParams.Get("range")
+	if date := queryParams.Get("date"); date != "" {
+		if period != "" {
+			http.Error(w, "choose either date or range", http.StatusBadRequest)
+			return
+		}
+		if _, err := time.Parse(time.DateOnly, date); err != nil {
+			http.Error(w, "invalid date", http.StatusBadRequest)
+			return
+		}
+		day = date
+	}
+	start := day
+	hourly := false
+	var cutoff int64
+	switch period {
+	case "":
+	case "yesterday":
+		day = now.AddDate(0, 0, -1).Format(time.DateOnly)
+		start = day
+	case "1", "3", "7", "30":
+		count, _ := strconv.Atoi(period)
+		from := now.AddDate(0, 0, -count)
+		start = from.Format(time.DateOnly)
+		cutoff = from.Unix()
+		hourly = count > 1
+	default:
+		http.Error(w, "invalid range", 400)
+		return
+	}
+	query := `SELECT sampled_at_utc,power_w FROM (
  SELECT sampled_at_utc,power_w,ROW_NUMBER() OVER (PARTITION BY sampled_at_utc ORDER BY id DESC) AS rank
- FROM telemetry_samples WHERE topic=? AND sample_day=? AND power_w IS NOT NULL)
- WHERE rank=1 ORDER BY sampled_at_utc`, s.topic, time.Now().In(s.zone).Format(time.DateOnly))
+ FROM telemetry_samples WHERE topic=? AND sample_day BETWEEN ? AND ? AND sampled_at_utc >= ? AND power_w IS NOT NULL)
+ WHERE rank=1`
+	if hourly {
+		query = `SELECT sampled_at_utc,power_w FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY sampled_at_utc/3600 ORDER BY power_w DESC,sampled_at_utc) AS peak FROM (` + query + `)) WHERE peak=1`
+	}
+	rows, err := s.db.QueryContext(r.Context(), query+" ORDER BY sampled_at_utc", s.topic, start, day, cutoff)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -187,11 +304,47 @@ func (s service) power(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, err)
 			return
 		}
-		if len(points) > 0 && at-previous > 2*s.period {
+		gap := at-previous > 2*s.period
+		if hourly {
+			gap = at/3600-previous/3600 > 1
+		}
+		if len(points) > 0 && gap {
 			points = append(points, powerPoint{Time: time.Unix(previous+(at-previous)/2, 0).In(s.zone)})
 		}
 		points = append(points, powerPoint{time.Unix(at, 0).In(s.zone), &watts})
 		previous = at
 	}
 	respond(w, points, rows.Err())
+}
+
+type monthEnergy struct {
+	Month    string   `json:"month"`
+	Energy   *float64 `json:"energyKwh"`
+	Observed int      `json:"observedDays"`
+}
+
+func (s service) months(w http.ResponseWriter, r *http.Request) {
+	today := time.Now().In(s.zone)
+	start := time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, s.zone)
+	days, err := s.rangeDays(r.Context(), start, today, today)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	months := make([]monthEnergy, 0, 12)
+	for _, d := range days {
+		month := d.Date[:7]
+		if len(months) == 0 || months[len(months)-1].Month != month {
+			months = append(months, monthEnergy{Month: month})
+		}
+		if d.Energy != nil {
+			m := &months[len(months)-1]
+			if m.Energy == nil {
+				m.Energy = new(float64)
+			}
+			*m.Energy += *d.Energy
+			m.Observed++
+		}
+	}
+	respond(w, months, nil)
 }

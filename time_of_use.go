@@ -58,24 +58,24 @@ func (p usageSample) connectsTo(next usageSample, maxGap int64) bool {
 }
 
 func (s service) timeOfUse(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
 	days := 7
 	switch r.URL.Query().Get("days") {
 	case "", "7":
+	case "month":
+		days = now.In(s.zone).Day()
 	case "30":
 		days = 30
 	default:
-		http.Error(w, "days must be 7 or 30", http.StatusBadRequest)
+		http.Error(w, "days must be 7, 30 or month", http.StatusBadRequest)
 		return
 	}
-	result, err := s.readTimeOfUse(r.Context(), time.Now(), days)
+	result, err := s.readTimeOfUse(r.Context(), now, days)
 	respond(w, result, err)
 }
 
 func (s service) readTimeOfUse(ctx context.Context, now time.Time, days int) (timeOfUseReading, error) {
-	config, err := readTariff(ctx, s.db)
-	if err != nil {
-		return timeOfUseReading{}, err
-	}
+	config := s.tariff
 	if message := config.invalid(); message != "" {
 		return timeOfUseReading{}, fmt.Errorf("invalid tariff: %s", message)
 	}
@@ -85,7 +85,7 @@ func (s service) readTimeOfUse(ctx context.Context, now time.Time, days int) (ti
 	first := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.zone).AddDate(0, 0, 1-days)
 	start, end := first.Unix(), now.Unix()
 	buckets := make(map[string]usageAccumulator, days)
-	err = s.eachEnergySegment(ctx, start, end, func(clock time.Time, seconds int64, kwh float64) {
+	err := s.eachEnergySegment(ctx, start, end, func(clock time.Time, seconds int64, kwh float64) {
 		date := clock.Format(time.DateOnly)
 		bucket := buckets[date]
 		if peak.contains(clock) {

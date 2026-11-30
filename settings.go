@@ -26,21 +26,24 @@ type mqttConfig struct {
 }
 
 type mqttManager struct {
-	db       *sql.DB
-	zone     *time.Location
-	ctx      context.Context
-	mu       sync.Mutex
-	config   mqttConfig
-	password string
-	status   *atomic.Int32
-	cancel   context.CancelFunc
-	done     chan struct{}
+	configPath  string
+	tariff      tariffConfig
+	db          *sql.DB
+	zone        *time.Location
+	ctx         context.Context
+	mu          sync.Mutex
+	config      mqttConfig
+	password    string
+	status      *atomic.Int32
+	discovering atomic.Bool
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 func (m *mqttManager) reader() service {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return service{m.db, m.config.Topic, m.zone, m.config.Period}
+	return service{m.db, m.config.Topic, m.zone, m.config.Period, m.tariff}
 }
 
 func (m *mqttManager) close() {
@@ -66,7 +69,7 @@ func (m *mqttManager) start(config mqttConfig, password string) {
 		close(done)
 		return
 	}
-	s := service{m.db, config.Topic, m.zone, config.Period}
+	s := service{m.db, config.Topic, m.zone, config.Period, m.tariff}
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
@@ -135,6 +138,23 @@ func invalidConfig(c mqttConfig) string {
 	return ""
 }
 
+type mqttUpdate struct {
+	mqttConfig
+	Password      string `json:"password"`
+	ClearPassword bool   `json:"clearPassword"`
+}
+
+// Caller holds m.mu so the saved identity and its password are one snapshot.
+func (m *mqttManager) connectionPassword(u mqttUpdate) (string, bool) {
+	if u.ClearPassword || u.Password != "" {
+		return u.Password, !(u.ClearPassword && u.Password != "")
+	}
+	if m.password != "" && (u.Broker != m.config.Broker || u.Username != m.config.Username) {
+		return "", false
+	}
+	return m.password, true
+}
+
 func (m *mqttManager) settings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
@@ -143,17 +163,14 @@ func (m *mqttManager) settings(w http.ResponseWriter, r *http.Request) {
 		m.writeSettings(w)
 		return
 	}
-	var update struct {
-		mqttConfig
-		Password      string `json:"password"`
-		ClearPassword bool   `json:"clearPassword"`
-	}
+	var update mqttUpdate
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&update); err != nil || decoder.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
+	update.Broker = brokerURL(update.Broker)
 	field := invalidConfig(update.mqttConfig)
 	if len(update.Password) > 65535 || (update.ClearPassword && update.Password != "") {
 		field = "password"
@@ -166,15 +183,13 @@ func (m *mqttManager) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	password := m.password
-	if update.ClearPassword || update.Password != "" {
-		password = update.Password
+	password, ok := m.connectionPassword(update)
+	if !ok {
+		http.Error(w, `{"field":"password","message":"连接目标已更改，请输入密码或明确选择无密码连接"}`, http.StatusBadRequest)
+		return
 	}
 	c := update.mqttConfig
-	_, err := m.db.ExecContext(r.Context(), `INSERT INTO mqtt_settings VALUES (1,?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET broker=excluded.broker,topic=excluded.topic,
- client_id=excluded.client_id,username=excluded.username,password=excluded.password,period=excluded.period`,
-		c.Broker, c.Topic, c.ClientID, c.Username, password, c.Period)
+	err := saveConfig(m.configPath, fileConfig{storedMQTT{c, password}, m.tariff})
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -186,9 +201,11 @@ func (m *mqttManager) settings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *mqttManager) writeSettings(w http.ResponseWriter) {
+	config := m.config
+	config.Broker = strings.TrimPrefix(config.Broker, "tcp://")
 	respond(w, struct {
 		mqttConfig
 		HasPassword bool   `json:"hasPassword"`
 		Status      string `json:"status"`
-	}{m.config, m.password != "", []string{"connecting", "subscribed", "retrying", "unconfigured"}[m.status.Load()]}, nil)
+	}{config, m.password != "", []string{"connecting", "subscribed", "retrying", "unconfigured"}[m.status.Load()]}, nil)
 }

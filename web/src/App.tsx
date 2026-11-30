@@ -82,17 +82,19 @@ const metrics = [
   ["探头温度", "temperature", "°C"],
 ] as const
 
-function useReading<T>(path: string) {
+function useReading<T>(path: string, refreshMs = 30000) {
   const [state, setState] = useState<{
     path: string
     data?: T
     error?: boolean
+    updatedAt?: number
   }>()
   useEffect(() => {
+    if (!path) return
     const abort = new AbortController()
     let loading = false
     async function update() {
-      if (loading) return
+      if (loading || document.hidden) return
       loading = true
       try {
         const response = await fetch(path, {
@@ -100,20 +102,24 @@ function useReading<T>(path: string) {
         })
         if (!response.ok) throw new Error(String(response.status))
         const data: T = await response.json()
-        if (!abort.signal.aborted) setState({ path, data })
+        if (!abort.signal.aborted) setState({ path, data, updatedAt: Date.now() })
       } catch {
-        if (!abort.signal.aborted) setState({ path, error: true })
+        if (!abort.signal.aborted) setState(old => ({ ...(old?.path === path ? old : {}), path, error: true }))
       } finally {
         loading = false
       }
     }
     void update()
-    const timer = window.setInterval(update, 30000)
+    const timer = window.setInterval(update, refreshMs)
+    document.addEventListener("visibilitychange", update)
+    window.addEventListener("online", update)
     return () => {
       abort.abort()
       clearInterval(timer)
+      document.removeEventListener("visibilitychange", update)
+      window.removeEventListener("online", update)
     }
-  }, [path])
+  }, [path, refreshMs])
   return state?.path === path ? state : undefined
 }
 
@@ -310,15 +316,86 @@ function MetricCards({ cards }: {
   )
 }
 
+function RefreshStatus({
+  reading,
+}: {
+  reading?: { error?: boolean; updatedAt?: number }
+}) {
+  if (!reading?.error || !reading.updatedAt) return null
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      刷新失败，显示 {new Date(reading.updatedAt).toLocaleTimeString("zh-CN")}{" "}
+      获取的数据，正在重试。
+    </p>
+  )
+}
+
+function PowerDetail({ history = false }: { history?: boolean }) {
+  const [range, setRange] = useState("1")
+  const multiDay = history && range !== "1"
+  const reading = useReading<Point[]>(
+    history ? "/api/power/history?range=" + range : "/api/power/today"
+  )
+  const points = reading?.data
+  const maximum = points?.reduce<Point | undefined>(
+    (max, point) =>
+      point.watts != null && (!max || point.watts > max.watts!) ? point : max,
+    undefined
+  )
+  return (
+    <Card className="min-w-0">
+      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <CardTitle>{history ? "功率历史" : "今日功率"}</CardTitle>
+          <CardDescription>
+            电表本地时间 · {multiDay ? "每小时最高功率" : "原始采样"}
+            {maximum &&
+              ` · 最高 ${display(maximum.watts)} W（${maximum.time.slice(history ? 5 : 11, 19).replace("T", " ")}）`}
+          </CardDescription>
+        </div>
+        {history && (
+          <Tabs
+            value={range}
+            onValueChange={setRange}
+            aria-label="功率历史范围"
+          >
+            <TabsList>
+              <TabsTrigger value="1">近 1 天</TabsTrigger>
+              <TabsTrigger value="3">近 3 天</TabsTrigger>
+              <TabsTrigger value="7">近 7 天</TabsTrigger>
+              <TabsTrigger value="30">近 30 天</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+      </CardHeader>
+      <CardContent>
+        <RefreshStatus reading={reading} />
+        {points && maximum ? (
+          <Suspense fallback={<Empty>正在加载图表</Empty>}>
+            <PowerChart data={points} multiDay={multiDay} hourlyPeak={multiDay} />
+          </Suspense>
+        ) : (
+          <Empty>
+            {reading?.error
+              ? "功率数据加载失败"
+              : reading
+                ? "该时段暂无功率采样"
+                : "正在加载"}
+          </Empty>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 function Dashboard() {
   const overview = useReading<Summary>("/api/summary")
-  const power = useReading<Point[]>("/api/power/today")
   const hourly = useReading<HourlyDay[]>("/api/energy/hourly")
   const summary = overview?.data
   const latest = summary?.latest
   const dayBadges = { complete: "完整", partial: "部分数据", in_progress: "进行中", missing: "缺失" }
   const readingBadge = (value: number | null | undefined) =>
-    value == null ? "暂无读数" : summary?.status === "stale" ? "数据未更新" : "采样正常"
+    value == null ? "暂无读数" : overview?.error || summary?.status === "stale" ? "数据未更新" : "采样正常"
   const cards = [
     { label: "今日用电", value: display(summary?.today.energyKwh), unit: "kWh", badge: summary ? dayBadges[summary.today.status] : "—" },
     { label: "昨日用电", value: display(summary?.yesterday.energyKwh), unit: "kWh", badge: summary ? dayBadges[summary.yesterday.status] : "—" },
@@ -366,29 +443,10 @@ function Dashboard() {
         </div>
       </header>
 
+      <RefreshStatus reading={overview}/>
       <MetricCards cards={cards} />
 
-      <Card className="min-w-0">
-        <CardHeader>
-          <CardTitle>今日功率</CardTitle>
-          <CardDescription>有功功率（W） · 电表本地时间</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {power?.data?.length ? (
-            <Suspense fallback={<Empty>正在加载图表</Empty>}>
-              <PowerChart data={power.data} />
-            </Suspense>
-          ) : (
-            <Empty>
-              {power?.error
-                ? "功率数据加载失败"
-                : power
-                  ? "今日暂无功率采样"
-                  : "正在加载"}
-            </Empty>
-          )}
-        </CardContent>
-      </Card>
+      <PowerDetail />
 
       <Card className="min-w-0">
         <CardHeader>
@@ -396,6 +454,7 @@ function Dashboard() {
           <CardDescription>近 7 天 · 用电量（kWh） · 应用本地时间</CardDescription>
         </CardHeader>
         <CardContent>
+          <RefreshStatus reading={hourly}/>
           {hourly?.data?.some((day) => day.hours.some((hour) => hour.status === "available")) ? (
             <Suspense fallback={<Empty>正在加载热力图</Empty>}>
               <HourlyHeatmap days={hourly.data} />
@@ -428,21 +487,32 @@ function Dashboard() {
 }
 
 function DailyUsage() {
-  const [days, setDays] = useState("7")
-  const history = useReading<History>("/api/energy/daily?days=" + days)
-  const timeOfUse = useReading<TimeOfUse>("/api/energy/time-of-use?days=" + days)
+  const [days, setDays] = useState("1")
+  const [chart, setChart] = useState("line")
+  const yearly = days === "year"
+  const intraday = days === "1" || days === "3"
+  const intervals = useReading<{start:string;end:string;energyKwh:number|null;coverage:number;inProgress:boolean}[]>(intraday ? "/api/energy/intervals?days=" + days : "")
+  const months = useReading<MonthEnergy[]>(yearly ? "/api/energy/months" : "")
+  const currentMonth = useReading<History>("/api/energy/daily?days=month", 120000)
+  const history = useReading<History>(yearly || intraday ? "" : "/api/energy/daily?days=" + days)
+  const timeOfUse = useReading<TimeOfUse>("/api/energy/time-of-use?days=month")
   const recent = history?.data
+  const historyReading = intraday ? intervals : yearly ? months : history
+  const usagePoints = intraday ? intervals?.data?.map(({start, end, energyKwh, coverage, inProgress}) => ({
+    date: start, energyKwh,
+    detail: `${start.replace("T"," ")} → ${end.replace("T"," ")} · ${inProgress ? "进行中 · " : ""}${coverage === 0 ? "缺少采样" : coverage === 1 ? "采样完整" : "部分采样"} · 覆盖率 ${(coverage * 100).toFixed(1)}%`,
+  })) : yearly ? months?.data?.map(month => ({date:month.month, energyKwh:month.energyKwh, detail:`有读数 ${month.observedDays} 天`})) : recent?.days
   const tariff = timeOfUse?.data?.total
   const peak = tariff?.peakKwh
   const valley = tariff?.valleyKwh
   const combined = peak != null && valley != null ? peak + valley : 0
   const share = (value: number | null | undefined) =>
-    combined > 0 && value != null ? `${Math.round(value / combined * 100)}%` : "—"
+    tariff ? [combined > 0 && value != null ? `有效采样内占比 ${Math.round(value / combined * 100)}%` : "", `覆盖 ${(tariff.coverage * 100).toFixed(1)}%`].filter(Boolean).join(" · ") : "—"
   const totals = [
-    { label: "累计用电", value: display(recent?.availableKwh), unit: "kWh", badge: recent ? `完整 ${recent.counts.complete} 天` : "—" },
-    { label: "峰段电量", value: display(peak), unit: "kWh", badge: share(peak) },
-    { label: "谷段电量", value: display(valley), unit: "kWh", badge: share(valley) },
-    { label: "估算电费", value: formatUsage(tariff?.totalCost ?? null, "cost"), unit: "元", badge: "第一档估算" },
+    { label: "当月峰段电量", value: display(peak), unit: "kWh", badge: share(peak) },
+    { label: "当月谷段电量", value: display(valley), unit: "kWh", badge: share(valley) },
+    { label: "当月电量", value: display(currentMonth?.data?.availableKwh), unit: "kWh", badge: "电表读数" },
+    { label: "当月电费", value: formatUsage(tariff?.totalCost ?? null, "cost"), unit: "元", badge: tariff ? `估算 · 覆盖 ${(tariff.coverage * 100).toFixed(1)}%` : "—" },
   ]
 
   return (
@@ -452,29 +522,44 @@ function DailyUsage() {
         用电统计
       </h1>
       <MetricCards cards={totals} />
+      <RefreshStatus reading={historyReading}/>
+      <RefreshStatus reading={currentMonth}/>
+      <RefreshStatus reading={timeOfUse}/>
       <Card className="min-w-0">
         <CardHeader className="flex flex-wrap items-start justify-between gap-3">
           <div className="grid gap-1">
-            <CardTitle>每日用电</CardTitle>
-            <CardDescription>完整日合计 {display(recent?.completeKwh)} kWh</CardDescription>
+            <CardTitle>历史用电</CardTitle>
+            <CardDescription>{days === "1" ? "每半小时用电" : days === "3" ? "每小时用电" : yearly ? "按月累计 · 含本月" : "按天累计 · 含今天"}</CardDescription>
           </div>
-          <Tabs value={days} onValueChange={setDays} aria-label="用电统计范围">
+          <select className="rounded-md border bg-background px-2 py-1 text-sm sm:hidden" aria-label="用电统计范围" value={days} onChange={event => setDays(event.target.value)}>
+            <option value="1">近 1 天</option><option value="3">近 3 天</option>
+            <option value="30">近 30 天</option><option value="year">近 1 年</option>
+          </select>
+          <Tabs className="hidden sm:flex" value={days} onValueChange={setDays} aria-label="用电统计范围">
             <TabsList>
-              <TabsTrigger value="7">近 7 天</TabsTrigger>
+              <TabsTrigger value="1">近 1 天</TabsTrigger>
+              <TabsTrigger value="3">近 3 天</TabsTrigger>
               <TabsTrigger value="30">近 30 天</TabsTrigger>
+              <TabsTrigger value="year">近 1 年</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Tabs value={chart} onValueChange={setChart} aria-label="历史用电图表类型">
+            <TabsList>
+              <TabsTrigger value="line">折线图</TabsTrigger>
+              <TabsTrigger value="bar">柱状图</TabsTrigger>
             </TabsList>
           </Tabs>
         </CardHeader>
         <CardContent>
-          {recent?.availableKwh != null ? (
+          {usagePoints?.some(point => point.energyKwh != null) ? (
             <Suspense fallback={<Empty>正在加载图表</Empty>}>
-              <DailyChart days={recent.days} />
+              <DailyChart days={usagePoints} bar={chart === "bar"} monthly={yearly} intraday={intraday} />
             </Suspense>
           ) : (
             <Empty>
-              {history?.error
+              {historyReading?.error
                 ? "用电数据加载失败"
-                : history
+                : historyReading
                   ? "暂无用电数据"
                   : "正在加载"}
             </Empty>
@@ -488,10 +573,17 @@ function DailyUsage() {
           )}
         </CardContent>
       </Card>
+      <PowerDetail history />
       <TimeOfUseCard reading={timeOfUse} metric="energy" />
       <TimeOfUseCard reading={timeOfUse} metric="cost" />
     </main>
   )
+}
+
+export type MonthEnergy = {
+  month: string
+  energyKwh: number | null
+  observedDays: number
 }
 
 function TimeOfUseCard({

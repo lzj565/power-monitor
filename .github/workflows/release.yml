@@ -77,8 +77,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=release
+            type=gha,scope=ci
+          cache-to: type=gha,scope=release,mode=max
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

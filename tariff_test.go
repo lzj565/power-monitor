@@ -22,7 +22,9 @@ func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
 		tariffSchema); err != nil {
 		t.Fatal(err)
 	}
-	m := mqttManager{db: db}
+	configPath := filepath.Join(filepath.Dir(path), "config.json")
+	defaults := storedMQTT{mqttConfig: mqttConfig{ClientID: "test", Period: 300}}
+	m := mqttManager{db: db, configPath: configPath, config: defaults.mqttConfig, tariff: hangzhouTariff()}
 	request := func(method string, c *tariffConfig, status int) tariffConfig {
 		t.Helper()
 		raw, _ := json.Marshal(c)
@@ -62,6 +64,11 @@ func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loaded, err := loadConfig(configPath, db, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.tariff = loaded.Tariff
 	m.db = db
 	if saved := request("GET", nil, 200); saved.PeakStart != "22:00" || saved.PeakEnd != "08:00" {
 		t.Fatalf("bad saved config: %+v", saved)
@@ -104,12 +111,10 @@ func TestSummaryTariffWithoutSamples(t *testing.T) {
 	if _, err := db.Exec(schema + settingsSchema + tariffSchema); err != nil {
 		t.Fatal(err)
 	}
-	s := service{db, "meter", time.FixedZone("UTC+8", 8*3600), 300}
+	s := service{db, "meter", time.FixedZone("UTC+8", 8*3600), 300, hangzhouTariff()}
 	for _, invalid := range []bool{false, true} {
 		if invalid {
-			if _, err := db.Exec(`INSERT INTO tariff_settings VALUES(1,'{"peakStart":"bad"}')`); err != nil {
-				t.Fatal(err)
-			}
+			s.tariff.PeakStart = "bad"
 		}
 		recorder := httptest.NewRecorder()
 		s.summary(recorder, httptest.NewRequest("GET", "/api/summary", nil))

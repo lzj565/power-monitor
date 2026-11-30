@@ -20,7 +20,7 @@ func TestTimeOfUse(t *testing.T) {
 	if _, err := db.Exec(schema + settingsSchema + tariffSchema); err != nil {
 		t.Fatal(err)
 	}
-	s := service{db, "test", time.FixedZone("UTC+8", 8*3600), 300}
+	s := service{db, "test", time.FixedZone("UTC+8", 8*3600), 300, hangzhouTariff()}
 	now := time.Date(2026, 11, 30, 8, 10, 0, 0, s.zone)
 	for _, sample := range []struct {
 		at    string
@@ -60,7 +60,7 @@ func TestTimeOfUse(t *testing.T) {
 	if want := 1200.0 / (8*3600 + 10*60); math.Abs(result.Days[1].Coverage-want) > 1e-9 {
 		t.Fatalf("today coverage = %g, want %g", result.Days[1].Coverage, want)
 	}
-	if _, err := db.Exec(`INSERT INTO tariff_settings VALUES(1, '{"peakStart":"22:00","peakEnd":"08:00","annualLimits":[1,2],"peakPrices":[1,2,3],"valleyPrices":[0.5,1,2]}')`); err != nil {
+	if err := json.Unmarshal([]byte(`{"peakStart":"22:00","peakEnd":"08:00","annualLimits":[1,2],"peakPrices":[1,2,3],"valleyPrices":[0.5,1,2]}`), &s.tariff); err != nil {
 		t.Fatal(err)
 	}
 	result, err = s.readTimeOfUse(t.Context(), now, 7)

@@ -18,7 +18,7 @@ func TestHourlyEnergy(t *testing.T) {
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatal(err)
 	}
-	s := service{db, "meter", time.FixedZone("UTC+8", 8*3600), 300}
+	s := service{db, "meter", time.FixedZone("UTC+8", 8*3600), 300, hangzhouTariff()}
 	now := time.Date(2026, 11, 30, 2, 5, 0, 0, s.zone)
 	for _, sample := range []struct {
 		at    string
@@ -77,5 +77,80 @@ func TestHourlyEnergy(t *testing.T) {
 	}
 	if got := zero[6].Hours[2]; got.Status != "available" || got.Energy == nil || *got.Energy != 0 {
 		t.Fatalf("unexpected zero hour: %+v", got)
+	}
+}
+
+func TestIntervalsAcrossClockChange(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "intervals.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	s := service{db: db, zone: zone, topic: "meter", period: 300}
+	now := time.Date(2025, 11, 2, 7, 10, 0, 0, time.UTC)
+	first := now.Add(-24 * time.Hour)
+	for i := 0; i <= 288; i++ {
+		if i == 2 {
+			continue
+		}
+		at := first.Add(time.Duration(i) * 5 * time.Minute)
+		// The first two readings record a true zero.
+		total := max(0, i-1)
+		if err := s.ingest([]byte(fmt.Sprintf(`{"Time":%q,"ENERGY":{"Total":%d}}`, at.Format(time.RFC3339), total)), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	points, err := s.readIntervals(t.Context(), now, 30*time.Minute, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != 49 || !points[0].Start.Equal(first) || !points[48].End.Equal(now) || !points[48].InProgress {
+		t.Fatal("incorrect window")
+	}
+	var energy float64
+	repeated := 0
+	for _, p := range points {
+		if p.Start.Format("01-02 15:04") == "11-02 01:00" {
+			repeated++
+		}
+		if p.Energy != nil {
+			energy += *p.Energy
+		}
+	}
+	if repeated != 2 || math.Abs(energy-287) > 1e-8 {
+		t.Fatalf("repeated hours=%d energy=%g", repeated, energy)
+	}
+}
+
+func TestIntervalsDistinguishZeroAndMissing(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "zero.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	s := service{db: db, zone: time.UTC, topic: "meter", period: 300}
+	now := time.Date(2025, 12, 2, 0, 10, 0, 0, time.UTC)
+	for _, at := range []time.Time{now.Add(-5 * time.Minute), now} {
+		if err := s.ingest([]byte(fmt.Sprintf(`{"Time":%q,"ENERGY":{"Total":42}}`, at.Format(time.RFC3339))), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	points, err := s.readIntervals(t.Context(), now, time.Hour, 72)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := points[len(points)-1]
+	if len(points) != 73 || points[0].Energy != nil || last.Energy == nil || *last.Energy != 0 || last.Coverage != 0.5 {
+		t.Fatalf("unexpected intervals: %d, %+v", len(points), last)
 	}
 }

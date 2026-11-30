@@ -72,8 +72,10 @@ func (m *mqttManager) tariffSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	preset := hangzhouTariff()
 	if r.Method == http.MethodGet {
-		config, err := readTariff(r.Context(), m.db)
-		respond(w, map[string]tariffConfig{"config": config, "preset": preset}, err)
+		m.mu.Lock()
+		current := m.tariff
+		m.mu.Unlock()
+		respond(w, map[string]tariffConfig{"config": current, "preset": preset}, nil)
 		return
 	}
 	var update tariffConfig
@@ -87,11 +89,12 @@ func (m *mqttManager) tariffSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, message, 400)
 		return
 	}
-	raw, err := json.Marshal(update)
+	m.mu.Lock()
+	err := saveConfig(m.configPath, fileConfig{storedMQTT{m.config, m.password}, update})
 	if err == nil {
-		_, err = m.db.ExecContext(r.Context(), `INSERT INTO tariff_settings(id,config) VALUES(1,?)
- ON CONFLICT(id) DO UPDATE SET config=excluded.config`, string(raw))
+		m.tariff = update
 	}
+	m.mu.Unlock()
 	respond(w, map[string]tariffConfig{"config": update, "preset": preset}, err)
 }
 

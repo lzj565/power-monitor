@@ -45,16 +45,25 @@ export default function TariffSettings() {
   const config = settings?.config
   useEffect(() => {
     let active = true
-    request("GET")
-      .then((value) => {
-        if (active) setSettings(value)
-      })
-      .catch((error) => {
-        if (active)
-          setStatus(error instanceof Error ? error.message : "无法读取配置")
-      })
+    let timer: number
+    async function load() {
+      try {
+        const value = await request("GET")
+        if (active) {
+          setSettings(value)
+          setStatus("")
+        }
+      } catch {
+        if (active) {
+          setStatus("暂时无法读取配置，正在重试")
+          timer = window.setTimeout(load, 5000)
+        }
+      }
+    }
+    void load()
     return () => {
       active = false
+      clearTimeout(timer)
     }
   }, [])
   function update(config: Config) {

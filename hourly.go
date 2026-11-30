@@ -65,3 +65,61 @@ func (s service) readHourly(ctx context.Context, now time.Time) ([]hourlyDay, er
 	}
 	return days, nil
 }
+
+func (s service) intervalUsage(w http.ResponseWriter, r *http.Request) {
+	var duration time.Duration
+	var count int
+	switch r.URL.Query().Get("days") {
+	case "1":
+		duration, count = 30*time.Minute, 48
+	case "3":
+		duration, count = time.Hour, 72
+	default:
+		http.Error(w, "days must be 1 or 3", http.StatusBadRequest)
+		return
+	}
+	points, err := s.readIntervals(r.Context(), time.Now(), duration, count)
+	respond(w, points, err)
+}
+
+type intervalPoint struct {
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
+	Energy     *float64  `json:"energyKwh"`
+	Coverage   float64   `json:"coverage"`
+	InProgress bool      `json:"inProgress"`
+}
+
+func (s service) readIntervals(ctx context.Context, now time.Time, duration time.Duration, count int) ([]intervalPoint, error) {
+	now = time.Unix(now.Unix(), 0).In(s.zone)
+	first := now.Add(-time.Duration(count) * duration)
+	boundaries := []time.Time{first}
+	width := int(duration / time.Minute)
+	for at := first.Add(time.Duration(60-first.Second()) * time.Second); at.Before(now); at = at.Add(time.Minute) {
+		if at.Minute()%width == 0 {
+			boundaries = append(boundaries, at)
+		}
+	}
+	boundaries = append(boundaries, now)
+	buckets := make([]hourlyBucket, len(boundaries)-1)
+	index := 0
+	err := s.eachEnergySegment(ctx, first.Unix(), now.Unix(), func(clock time.Time, seconds int64, kwh float64) {
+		for !clock.Before(boundaries[index+1]) {
+			index++
+		}
+		buckets[index].energy += kwh
+		buckets[index].covered += seconds
+	})
+	if err != nil {
+		return nil, err
+	}
+	points := make([]intervalPoint, len(buckets))
+	for i, bucket := range buckets {
+		start, end := boundaries[i], boundaries[i+1]
+		points[i] = intervalPoint{Start: start, End: end, Coverage: float64(bucket.covered) / end.Sub(start).Seconds(), InProgress: i == len(buckets)-1 && (now.Minute()%width != 0 || now.Second() != 0)}
+		if bucket.covered > 0 {
+			points[i].Energy = &bucket.energy
+		}
+	}
+	return points, nil
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestMQTTSettingsAndPassword(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	m := &mqttManager{db: db, zone: time.UTC, ctx: ctx}
+	m := &mqttManager{db: db, zone: time.UTC, ctx: ctx, configPath: filepath.Join(t.TempDir(), "config.json"), tariff: hangzhouTariff()}
 	initial := mqttConfig{"tcp://localhost:1883", "tele/old/SENSOR", "monitor", "operator", 300}
 	m.start(initial, "mqtt-private")
 	defer m.close()
@@ -60,11 +61,14 @@ func TestMQTTSettingsAndPassword(t *testing.T) {
 		t.Fatal("invalid update changed active topic")
 	}
 	update := `{"broker":"tcp://localhost:1884","topic":"tele/new/SENSOR","clientId":"monitor","username":"","periodSeconds":15}`
+	request("PUT", update, 400)
+	update = strings.ReplaceAll(strings.ReplaceAll(update, "tcp://localhost:1884", "localhost:1883"), `"username":""`, `"username":"operator"`)
 	request("PUT", update, 200)
-	var password string
+
 	readPassword := func(want string) {
 		t.Helper()
-		if err := db.QueryRow("SELECT password FROM mqtt_settings WHERE id=1").Scan(&password); err != nil || password != want {
+		saved, err := loadConfig(m.configPath, db, storedMQTT{})
+		if err != nil || saved.MQTT.Password != want {
 			t.Fatalf("unexpected saved password: %v", err)
 		}
 	}
@@ -103,5 +107,60 @@ func TestMQTTUnconfiguredState(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `"status":"unconfigured"`) {
 		t.Fatalf("expected unconfigured status, got %s", w.Body.String())
+	}
+}
+
+func TestDiscoveryRequiresNewCredentialsWhenIdentityChanges(t *testing.T) {
+	m := mqttManager{config: mqttConfig{Broker: "tcp://localhost:1883", Username: "original"}, password: "saved-secret"}
+	for _, body := range []string{
+		`{"broker":"tcp://localhost:1884","username":"original"}`,
+		`{"broker":"tcp://localhost:1883","username":"other"}`,
+	} {
+		r := httptest.NewRequest("POST", "/api/settings/mqtt/discover", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		m.discover(w, r)
+		if w.Code != 400 || strings.Contains(w.Body.String(), m.password) {
+			t.Fatalf("unexpected response: %d", w.Code)
+		}
+	}
+}
+
+func TestConfigMigrationAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "power.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema + settingsSchema + tariffSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO mqtt_settings VALUES(1,'localhost:1883','meter','old','operator','fixture',30)"); err != nil {
+		t.Fatal(err)
+	}
+	tariff := hangzhouTariff()
+	tariff.PeakStart = "07:15"
+	raw, _ := json.Marshal(tariff)
+	if _, err := db.Exec("INSERT INTO tariff_settings VALUES(1,?)", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	config, err := loadConfig(path, db, storedMQTT{})
+	if err != nil || config.MQTT.Broker != "tcp://localhost:1883" || config.MQTT.Password != "fixture" || config.Tariff.PeakStart != "07:15" {
+		t.Fatalf("migration failed: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("unexpected config permissions")
+	}
+	config.MQTT.Topic = "new"
+	config.Tariff.PeakEnd = "21:00"
+	if err := saveConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := loadConfig(path, db, storedMQTT{})
+	if err != nil || restored.MQTT.Topic != "new" || restored.Tariff.PeakEnd != "21:00" {
+		t.Fatalf("restart ignored file: %v", err)
 	}
 }
