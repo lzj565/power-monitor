@@ -1,3 +1,4 @@
+import { formatUsage, usageUnits, type UsageMetric } from "./time-of-use-display"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
@@ -23,6 +24,24 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 export type Day = { date: string; energyKwh: number | null; status: DayStatus }
+type UsageTotals = {
+  peakKwh: number | null
+  valleyKwh: number | null
+  peakCost: number | null
+  valleyCost: number | null
+  totalCost: number | null
+  coverage: number
+}
+export type UsageDay = UsageTotals & { date: string }
+type TimeOfUse = {
+  days: UsageDay[]
+  total: UsageTotals
+  peakStart: string
+  peakEnd: string
+  peakPrice: number
+  valleyPrice: number
+}
+
 type Latest = { sampledAt: string } & Record<
   | "total"
   | "power"
@@ -100,6 +119,9 @@ function useReading<T>(path: string) {
 
 const DailyChart = lazy(() =>
   import("./charts").then((module) => ({ default: module.DailyChart }))
+)
+const TimeOfUseChart = lazy(() =>
+  import("./charts").then((module) => ({ default: module.TimeOfUseChart }))
 )
 const PowerChart = lazy(() =>
   import("./charts").then((module) => ({ default: module.PowerChart }))
@@ -451,7 +473,71 @@ function DailyUsage() {
           )}
         </CardContent>
       </Card>
+      <TimeOfUseCards days={days} />
     </main>
+  )
+}
+
+function TimeOfUseCards({ days }: { days: string }) {
+  const reading = useReading<TimeOfUse>("/api/energy/time-of-use?days=" + days)
+  return (
+    <>
+      <TimeOfUseCard reading={reading} metric="energy" />
+      <TimeOfUseCard reading={reading} metric="cost" />
+    </>
+  )
+}
+
+function TimeOfUseCard({
+  reading,
+  metric,
+}: {
+  reading: ReturnType<typeof useReading<TimeOfUse>>
+  metric: UsageMetric
+}) {
+  const usage = reading?.data
+  const total = usage?.total
+  const hasData = total != null && total.peakKwh != null && total.valleyKwh != null
+  const peak = (metric === "energy" ? total?.peakKwh : total?.peakCost) ?? null
+  const valley = (metric === "energy" ? total?.valleyKwh : total?.valleyCost) ?? null
+  const combined = metric === "cost"
+    ? total?.totalCost ?? null
+    : peak != null && valley != null ? peak + valley : null
+  const unit = usageUnits[metric]
+
+  return (
+    <Card className="min-w-0">
+      <CardHeader>
+        <CardTitle>{metric === "energy" ? "峰谷电量" : "峰谷电费"}</CardTitle>
+        {hasData && (
+          <CardDescription>
+            峰段 {formatUsage(peak, metric)} {unit} · 谷段 {formatUsage(valley, metric)} {unit}
+            {" · 合计 "}{formatUsage(combined, metric)} {unit}
+          </CardDescription>
+        )}
+        {usage && metric === "cost" && (
+          <CardDescription>
+            按当前第一档单价估算 · 峰段 {usage.peakStart}–{usage.peakEnd}，{usage.peakPrice} 元/kWh
+            · 谷段 {usage.valleyPrice} 元/kWh
+          </CardDescription>
+        )}
+      </CardHeader>
+      <CardContent>
+        {usage && hasData ? (
+          <>
+            <Suspense fallback={<Empty>正在加载图表</Empty>}>
+              <TimeOfUseChart days={usage.days} metric={metric} />
+            </Suspense>
+            <p className="mt-2 text-xs text-muted-foreground">
+              数据覆盖率 {(usage.total.coverage * 100).toFixed(1)}%
+              {usage.total.coverage < 1 && " · 仅统计有效采样区间"}
+            </p>
+          </>
+        ) : (
+          <Empty>{reading?.error ? "峰谷统计加载失败" : usage ? "暂无有效峰谷采样" : "正在加载"}</Empty>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 

@@ -126,6 +126,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/summary", func(w http.ResponseWriter, r *http.Request) { manager.reader().summary(w, r) })
 	mux.HandleFunc("GET /api/energy/daily", func(w http.ResponseWriter, r *http.Request) { manager.reader().daily(w, r) })
+	mux.HandleFunc("GET /api/energy/time-of-use", func(w http.ResponseWriter, r *http.Request) { manager.reader().timeOfUse(w, r) })
 	mux.HandleFunc("GET /api/power/today", func(w http.ResponseWriter, r *http.Request) { manager.reader().power(w, r) })
 	mux.HandleFunc("GET /api/settings/mqtt", manager.settings)
 	mux.HandleFunc("PUT /api/settings/mqtt", manager.settings)

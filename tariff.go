@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -54,15 +55,8 @@ func (m *mqttManager) tariffSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	preset := hangzhouTariff()
-	config := preset
 	if r.Method == http.MethodGet {
-		var data string
-		err := m.db.QueryRowContext(r.Context(), "SELECT config FROM tariff_settings WHERE id=1").Scan(&data)
-		if err == nil {
-			err = json.Unmarshal([]byte(data), &config)
-		} else if err == sql.ErrNoRows {
-			err = nil
-		}
+		config, err := readTariff(r.Context(), m.db)
 		respond(w, map[string]tariffConfig{"config": config, "preset": preset}, err)
 		return
 	}
@@ -83,4 +77,18 @@ func (m *mqttManager) tariffSettings(w http.ResponseWriter, r *http.Request) {
  ON CONFLICT(id) DO UPDATE SET config=excluded.config`, string(raw))
 	}
 	respond(w, map[string]tariffConfig{"config": update, "preset": preset}, err)
+}
+
+func readTariff(ctx context.Context, db *sql.DB) (tariffConfig, error) {
+	config := hangzhouTariff()
+	var data string
+	err := db.QueryRowContext(ctx, "SELECT config FROM tariff_settings WHERE id=1").Scan(&data)
+	if err == sql.ErrNoRows {
+		return config, nil
+	}
+	if err != nil {
+		return config, err
+	}
+	err = json.Unmarshal([]byte(data), &config)
+	return config, err
 }
