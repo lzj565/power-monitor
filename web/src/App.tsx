@@ -1,3 +1,4 @@
+import type { HourlyDay } from "./HourlyHeatmap"
 import { formatUsage, usageUnits, type UsageMetric } from "./time-of-use-display"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
@@ -56,6 +57,7 @@ type Latest = { sampledAt: string } & Record<
 >
 type Summary = {
   latest: Latest | null
+  tariffPeriod: "peak" | "valley" | null
   status: "empty" | "current" | "stale"
   today: Day
   yesterday: Day
@@ -123,6 +125,7 @@ const DailyChart = lazy(() =>
 const TimeOfUseChart = lazy(() =>
   import("./charts").then((module) => ({ default: module.TimeOfUseChart }))
 )
+const HourlyHeatmap = lazy(() => import("./HourlyHeatmap"))
 const PowerChart = lazy(() =>
   import("./charts").then((module) => ({ default: module.PowerChart }))
 )
@@ -306,6 +309,7 @@ function SettingsPage({
 function Dashboard() {
   const overview = useReading<Summary>("/api/summary")
   const power = useReading<Point[]>("/api/power/today")
+  const hourly = useReading<HourlyDay[]>("/api/energy/hourly")
   const summary = overview?.data
   const latest = summary?.latest
   const cards = [
@@ -340,6 +344,15 @@ function Dashboard() {
           className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
           aria-live="polite"
         >
+          {summary && (
+            <Badge variant={summary.tariffPeriod === "peak" ? "secondary" : "outline"}>
+              {summary.tariffPeriod === "peak"
+                ? "当前峰段"
+                : summary.tariffPeriod === "valley"
+                  ? "当前谷段"
+                  : "峰谷状态不可用"}
+            </Badge>
+          )}
           {latest && (
             <time dateTime={latest.sampledAt}>
               最后采样 {latest.sampledAt.slice(0, 19).replace("T", " ")}
@@ -398,6 +411,22 @@ function Dashboard() {
                   ? "今日暂无功率采样"
                   : "正在加载"}
             </Empty>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="min-w-0">
+        <CardHeader>
+          <CardTitle>每小时用电</CardTitle>
+          <CardDescription>近 7 天 · 用电量（kWh） · 应用本地时间</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {hourly?.data?.some((day) => day.hours.some((hour) => hour.status === "available")) ? (
+            <Suspense fallback={<Empty>正在加载热力图</Empty>}>
+              <HourlyHeatmap days={hourly.data} />
+            </Suspense>
+          ) : (
+            <Empty>{hourly?.error ? "小时用电加载失败" : hourly ? "近 7 天暂无小时用电数据" : "正在加载"}</Empty>
           )}
         </CardContent>
       </Card>

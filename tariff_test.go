@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
@@ -70,5 +71,62 @@ func TestTariffSettingsPersistenceAndValidation(t *testing.T) {
 	var count int
 	if err = db.QueryRow("SELECT count(*) FROM telemetry_samples").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("migration changed telemetry: %d %v", count, err)
+	}
+}
+
+func TestPeakWindowBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		start, end, clock string
+		peak              bool
+	}{
+		{"08:00", "22:00", "07:59", false},
+		{"08:00", "22:00", "08:00", true},
+		{"08:00", "22:00", "22:00", false},
+		{"22:00", "08:00", "22:00", true},
+		{"22:00", "08:00", "00:00", true},
+		{"22:00", "08:00", "08:00", false},
+	} {
+		config := tariffConfig{PeakStart: tc.start, PeakEnd: tc.end}
+		clock, err := time.Parse("15:04", tc.clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := config.peakWindow().contains(clock); got != tc.peak {
+			t.Errorf("%s–%s at %s: peak = %t, want %t", tc.start, tc.end, tc.clock, got, tc.peak)
+		}
+	}
+}
+
+func TestSummaryTariffWithoutSamples(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "power.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema + settingsSchema + tariffSchema); err != nil {
+		t.Fatal(err)
+	}
+	s := service{db, "meter", time.FixedZone("UTC+8", 8*3600), 300}
+	for _, invalid := range []bool{false, true} {
+		if invalid {
+			if _, err := db.Exec(`INSERT INTO tariff_settings VALUES(1,'{"peakStart":"bad"}')`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		recorder := httptest.NewRecorder()
+		s.summary(recorder, httptest.NewRequest("GET", "/api/summary", nil))
+		var result struct {
+			Status       string
+			TariffPeriod *string
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != 200 || result.Status != "empty" || (result.TariffPeriod == nil) != invalid {
+			t.Fatalf("unexpected summary: %d %s", recorder.Code, recorder.Body)
+		}
+		if result.TariffPeriod != nil && *result.TariffPeriod != "peak" && *result.TariffPeriod != "valley" {
+			t.Fatalf("unexpected tariff period: %s", *result.TariffPeriod)
+		}
 	}
 }

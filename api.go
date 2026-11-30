@@ -144,7 +144,23 @@ func (s service) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	yesterday, err := s.readDay(ctx, now.AddDate(0, 0, -1), false)
-	respond(w, map[string]any{"latest": sample, "status": status, "today": today, "yesterday": yesterday}, err)
+	var tariffPeriod *string
+	config, tariffErr := readTariff(ctx, s.db)
+	if tariffErr != nil {
+		log.Printf("read current tariff: %v", tariffErr)
+	} else if message := config.invalid(); message != "" {
+		log.Printf("invalid current tariff: %s", message)
+	} else {
+		period := "valley"
+		if config.peakWindow().contains(now) {
+			period = "peak"
+		}
+		tariffPeriod = &period
+	}
+	respond(w, map[string]any{
+		"latest": sample, "status": status, "today": today, "yesterday": yesterday,
+		"tariffPeriod": tariffPeriod,
+	}, err)
 }
 
 type powerPoint struct {

@@ -25,6 +25,24 @@ func hangzhouTariff() tariffConfig {
 		[]*float64{price(.288), price(.338), price(.588)}}
 }
 
+type peakWindow struct {
+	start, end int
+}
+
+func (c tariffConfig) peakWindow() peakWindow {
+	start, _ := time.Parse("15:04", c.PeakStart)
+	end, _ := time.Parse("15:04", c.PeakEnd)
+	return peakWindow{start.Hour()*60 + start.Minute(), end.Hour()*60 + end.Minute()}
+}
+
+func (w peakWindow) contains(local time.Time) bool {
+	minute := local.Hour()*60 + local.Minute()
+	if w.start > w.end {
+		return minute >= w.start || minute < w.end
+	}
+	return minute >= w.start && minute < w.end
+}
+
 func (c tariffConfig) invalid() string {
 	for _, value := range []string{c.PeakStart, c.PeakEnd} {
 		if _, err := time.Parse("15:04", value); err != nil || len(value) != 5 {

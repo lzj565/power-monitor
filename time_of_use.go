@@ -79,61 +79,24 @@ func (s service) readTimeOfUse(ctx context.Context, now time.Time, days int) (ti
 	if message := config.invalid(); message != "" {
 		return timeOfUseReading{}, fmt.Errorf("invalid tariff: %s", message)
 	}
-	peakStart, _ := time.Parse("15:04", config.PeakStart)
-	peakEnd, _ := time.Parse("15:04", config.PeakEnd)
-	startMinute := peakStart.Hour()*60 + peakStart.Minute()
-	endMinute := peakEnd.Hour()*60 + peakEnd.Minute()
+	peak := config.peakWindow()
 
 	local := now.In(s.zone)
 	first := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.zone).AddDate(0, 0, 1-days)
 	start, end := first.Unix(), now.Unix()
-	maxGap := 2 * s.period
-	rows, err := s.db.QueryContext(ctx, `SELECT sampled_at_utc, total_energy_mwh, meter_address, total_start_time
- FROM telemetry_samples
- WHERE topic=? AND sampled_at_utc BETWEEN ? AND ? AND total_energy_mwh IS NOT NULL
- ORDER BY sampled_at_utc, id DESC`, s.topic, start-maxGap, end)
-	if err != nil {
-		return timeOfUseReading{}, err
-	}
-	defer rows.Close()
 	buckets := make(map[string]usageAccumulator, days)
-	var previous usageSample
-	havePrevious := false
-	for rows.Next() {
-		var next usageSample
-		if err := rows.Scan(&next.at, &next.total, &next.address, &next.start); err != nil {
-			return timeOfUseReading{}, err
+	err = s.eachEnergySegment(ctx, start, end, func(clock time.Time, seconds int64, kwh float64) {
+		date := clock.Format(time.DateOnly)
+		bucket := buckets[date]
+		if peak.contains(clock) {
+			bucket.peak += kwh
+		} else {
+			bucket.valley += kwh
 		}
-		if havePrevious && next.at == previous.at {
-			continue
-		}
-		if havePrevious && previous.connectsTo(next, maxGap) {
-			kwhPerSecond := float64(next.total-previous.total) / 1e6 / float64(next.at-previous.at)
-			// Tariff rules have minute precision. Walking elapsed time also
-			// classifies both occurrences of a repeated local clock minute.
-			for at := max(start, previous.at); at < next.at; {
-				clock := time.Unix(at, 0).In(s.zone)
-				seconds := min(int64(60-clock.Second()), next.at-at)
-				minute := clock.Hour()*60 + clock.Minute()
-				isPeak := minute >= startMinute && minute < endMinute
-				if startMinute > endMinute {
-					isPeak = minute >= startMinute || minute < endMinute
-				}
-				date := clock.Format(time.DateOnly)
-				bucket := buckets[date]
-				if isPeak {
-					bucket.peak += float64(seconds) * kwhPerSecond
-				} else {
-					bucket.valley += float64(seconds) * kwhPerSecond
-				}
-				bucket.seconds += seconds
-				buckets[date] = bucket
-				at += seconds
-			}
-		}
-		previous, havePrevious = next, true
-	}
-	if err := rows.Err(); err != nil {
+		bucket.seconds += seconds
+		buckets[date] = bucket
+	})
+	if err != nil {
 		return timeOfUseReading{}, err
 	}
 
@@ -155,4 +118,45 @@ func (s service) readTimeOfUse(ctx context.Context, now time.Time, days int) (ti
 		PeakStart: config.PeakStart, PeakEnd: config.PeakEnd,
 		PeakPrice: peakPrice, ValleyPrice: valleyPrice,
 	}, nil
+}
+
+func (s service) eachEnergySegment(ctx context.Context, start, end int64, visit func(time.Time, int64, float64)) error {
+	maxGap := 2 * s.period
+	rows, err := s.db.QueryContext(ctx, `SELECT sampled_at_utc, total_energy_mwh, meter_address, total_start_time
+ FROM telemetry_samples
+ WHERE topic=? AND sampled_at_utc BETWEEN ? AND ? AND total_energy_mwh IS NOT NULL
+ ORDER BY sampled_at_utc, id DESC`, s.topic, start-maxGap, end)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var previous usageSample
+	havePrevious := false
+	for rows.Next() {
+		var next usageSample
+		if err := rows.Scan(&next.at, &next.total, &next.address, &next.start); err != nil {
+			return err
+		}
+		if havePrevious && next.at == previous.at {
+			continue
+		}
+		if havePrevious && previous.connectsTo(next, maxGap) {
+			rate := float64(next.total-previous.total) / 1e6 / float64(next.at-previous.at)
+			s.eachLocalMinute(max(start, previous.at), next.at, func(clock time.Time, seconds int64) {
+				visit(clock, seconds, rate*float64(seconds))
+			})
+		}
+		previous, havePrevious = next, true
+	}
+	return rows.Err()
+}
+
+// Iterate in elapsed time so repeated local clock minutes are counted twice.
+func (s service) eachLocalMinute(start, end int64, visit func(time.Time, int64)) {
+	for at := start; at < end; {
+		clock := time.Unix(at, 0).In(s.zone)
+		seconds := min(int64(60-clock.Second()), end-at)
+		visit(clock, seconds)
+		at += seconds
+	}
 }
