@@ -132,15 +132,7 @@ func invalidConfig(c mqttConfig) string {
 }
 
 func (m *mqttManager) settings(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if m.token == "" {
-		http.Error(w, "settings disabled", http.StatusServiceUnavailable)
-		return
-	}
-	provided, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	actual, expected := sha256.Sum256([]byte(provided)), sha256.Sum256([]byte(m.token))
-	if !ok || subtle.ConstantTimeCompare(actual[:], expected[:]) != 1 {
-		http.Error(w, "invalid admin token", http.StatusUnauthorized)
+	if !m.authorizeSettings(w, r) {
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -197,4 +189,19 @@ func (m *mqttManager) writeSettings(w http.ResponseWriter) {
 		HasPassword bool   `json:"hasPassword"`
 		Status      string `json:"status"`
 	}{m.config, m.password != "", []string{"connecting", "subscribed", "retrying"}[m.status.Load()]}, nil)
+}
+
+func (m *mqttManager) authorizeSettings(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	if m.token == "" {
+		http.Error(w, "settings disabled", http.StatusServiceUnavailable)
+		return false
+	}
+	provided, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	actual, expected := sha256.Sum256([]byte(provided)), sha256.Sum256([]byte(m.token))
+	if !ok || subtle.ConstantTimeCompare(actual[:], expected[:]) != 1 {
+		http.Error(w, "invalid admin token", http.StatusUnauthorized)
+		return false
+	}
+	return true
 }

@@ -27,6 +27,9 @@ var schema string
 //go:embed migrations/002.sql
 var settingsSchema string
 
+//go:embed migrations/003.sql
+var tariffSchema string
+
 type service struct {
 	db     *sql.DB
 	topic  string
@@ -80,10 +83,10 @@ func run() error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 0 || version > 2 {
+	if version < 0 || version > 3 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
-	for _, migration := range []string{schema, settingsSchema}[version:] {
+	for _, migration := range []string{schema, settingsSchema, tariffSchema}[version:] {
 		tx, err := db.Begin()
 		if err != nil {
 			return err
@@ -126,6 +129,8 @@ func run() error {
 	mux.HandleFunc("GET /api/power/today", func(w http.ResponseWriter, r *http.Request) { manager.reader().power(w, r) })
 	mux.HandleFunc("GET /api/settings/mqtt", manager.settings)
 	mux.HandleFunc("PUT /api/settings/mqtt", manager.settings)
+	mux.HandleFunc("GET /api/settings/tariff", manager.tariffSettings)
+	mux.HandleFunc("PUT /api/settings/tariff", manager.tariffSettings)
 	mux.Handle("/", http.FileServer(http.Dir(env("POWER_WEB_ROOT", "web/dist"))))
 	server := &http.Server{Addr: env("POWER_LISTEN", ":8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
