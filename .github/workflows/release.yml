@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and publish
+        description: Release tag (e.g. v0.1.0); creates tag on current branch if missing
         required: true
         type: string
 
@@ -24,8 +24,21 @@ jobs:
           - goarch: arm64
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
+      - name: Resolve release ref
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid tag '$TAG'. Use a concrete tag like v0.1.0 (wildcards like * are not allowed)."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            git checkout "refs/tags/$TAG"
+          else
+            echo "Tag $TAG not found on origin; building from $GITHUB_REF ($GITHUB_SHA)."
+          fi
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -54,10 +67,30 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release ref
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid tag '$TAG'. Use a concrete tag like v0.1.0 (wildcards like * are not allowed)."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            git checkout "refs/tags/$TAG"
+          else
+            echo "Tag $TAG not found on origin; publishing from $GITHUB_REF ($GITHUB_SHA)."
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
+      - name: Package deployment assets and checksums
+        run: |
+          cp deploy.sh power-monitor.env.example release/
+          (cd release && sha256sum power-monitor-linux-* deploy.sh power-monitor.env.example > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}

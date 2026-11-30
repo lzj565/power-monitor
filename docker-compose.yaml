@@ -1,0 +1,30 @@
+services:
+  power-monitor:
+    build:
+      context: .
+      args:
+        VERSION: ${POWER_VERSION:-dev}
+    image: power-monitor:latest
+    container_name: power-monitor
+    restart: unless-stopped
+    hostname: ${POWER_HOSTNAME:-power-monitor}
+    ports:
+      - "${POWER_PORT:-8080}:8080"
+    environment:
+      POWER_LISTEN: ":8080"
+      POWER_DB: "/data/power-monitor.db"
+      POWER_TIMEZONE: "${POWER_TIMEZONE:-Asia/Shanghai}"
+      POWER_PERIOD_SECONDS: "${POWER_PERIOD_SECONDS:-300}"
+      POWER_MQTT_BROKER: "${POWER_MQTT_BROKER:-tcp://10.0.0.6:1883}"
+      POWER_MQTT_TOPIC: "${POWER_MQTT_TOPIC:-tele/tasmota_886527/SENSOR}"
+      POWER_MQTT_USER: "${POWER_MQTT_USER:-lzj}"
+      POWER_MQTT_PASSWORD: "${POWER_MQTT_PASSWORD:-}"
+      POWER_MQTT_CLIENT_ID: "${POWER_MQTT_CLIENT_ID:-power-monitor-docker}"
+    volumes:
+      # 命名卷挂载整个 /data 目录，确保 SQLite WAL (.db / .db-wal / .db-shm) 持久化且免权限冲突
+      - power-monitor-data:/data
+      # 若需改用宿主机目录挂载，请先执行 mkdir -p data && chown 1000:1000 data，再替换为：
+      # - ./data:/data
+
+volumes:
+  power-monitor-data:

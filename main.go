@@ -50,6 +50,13 @@ func env(name, fallback string) string {
 	return fallback
 }
 
+func formatClientID(host string, err error) string {
+	if err != nil || host == "" {
+		return "power-monitor"
+	}
+	return "power-monitor-" + host
+}
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -105,11 +112,10 @@ func run() error {
 			return err
 		}
 	}
-	host, _ := os.Hostname()
 	config := mqttConfig{
 		Broker:   env("POWER_MQTT_BROKER", "tcp://10.0.0.6:1883"),
 		Topic:    env("POWER_MQTT_TOPIC", "tele/tasmota_886527/SENSOR"),
-		ClientID: env("POWER_MQTT_CLIENT_ID", "power-monitor-"+host),
+		ClientID: env("POWER_MQTT_CLIENT_ID", formatClientID(os.Hostname())),
 		Username: env("POWER_MQTT_USER", "lzj"),
 		Period:   period,
 	}

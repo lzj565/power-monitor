@@ -19,12 +19,11 @@ go run .
 | `POWER_MQTT_BROKER` | `tcp://10.0.0.6:1883` |
 | `POWER_MQTT_TOPIC` | `tele/tasmota_886527/SENSOR` |
 | `POWER_MQTT_USER` | `lzj` |
-| `POWER_MQTT_CLIENT_ID` | `power-monitor-<主机名>` |
+| `POWER_MQTT_CLIENT_ID` | `power-monitor-<主机名>`（无法获取主机名时为 `power-monitor`） |
 | `POWER_DB` | `./data/power-monitor.db` |
 | `POWER_TIMEZONE` | `Asia/Shanghai` |
 | `POWER_PERIOD_SECONDS` | `300` |
 | `POWER_LISTEN` | `:8080` |
-| `POWER_WEB_ROOT` | `web/dist` |
 
 开发界面运行 `npm --prefix web run dev`，Vite 会把 API 请求代理到本地 8080。运行 `go test ./...` 检查采集和统计。
 
@@ -39,7 +38,7 @@ chmod +x deploy.sh
 sudo POWER_LISTEN=:8090 ./deploy.sh install v1.2.3
 ```
 
-省略版本会安装最新 Release。安装后编辑 `/etc/default/power-monitor` 配置监听端口和 MQTT 参数，然后执行 `sudo systemctl restart power-monitor`。程序、服务和常用维护命令如下：
+省略版本会安装最新 Release。安装后可参考 [power-monitor.env.example](power-monitor.env.example) 编辑 `/etc/power-monitor` 配置监听端口和 MQTT 参数，然后执行 `sudo systemctl restart power-monitor`。单机部署下 `POWER_MQTT_CLIENT_ID` 默认取 `power-monitor-<主机名>`，无需显式设置即可保持固定；如需跨机迁移时保留同一 ID，可在配置文件中取消注释 `POWER_MQTT_CLIENT_ID` 或在网页设置中保存。程序、服务和常用维护命令如下：
 
 ```sh
 sudo ./deploy.sh update                 # 更新到最新 Release
@@ -49,7 +48,20 @@ sudo ./deploy.sh logs                   # 查看最近日志
 sudo ./deploy.sh uninstall              # 卸载服务和程序，保留配置与数据库
 ```
 
-SQLite 数据库存放于 `/var/lib/power-monitor/power-monitor.db`。卸载保留数据库和 `/etc/default/power-monitor`，便于重新安装后继续使用。该部署脚本面向使用 systemd 的 Linux 服务器。
+SQLite 数据库存放于 `/var/lib/power-monitor/power-monitor.db`。卸载保留数据库和 `/etc/power-monitor`，便于重新安装后继续使用。该部署脚本面向使用 systemd 的 Linux 服务器。
+
+## Docker 部署（Alpine）
+
+仓库提供基于 `alpine:3.21` 的多阶段 [Dockerfile](Dockerfile) 与 [docker-compose.yaml](docker-compose.yaml)：
+
+```sh
+docker compose up -d --build
+```
+
+打开 http://localhost:8080。可通过同目录 `.env` 或环境变量覆盖 `POWER_PORT`、`POWER_MQTT_BROKER`、`POWER_MQTT_TOPIC`、`POWER_MQTT_USER`、`POWER_MQTT_PASSWORD` 与 `POWER_MQTT_CLIENT_ID`（默认固定为 `power-monitor-docker`）。
+
+- **持久化目录**：SQLite 启用了 WAL 模式（包含 `.db`、`.db-wal`、`.db-shm`），默认通过命名卷 `power-monitor-data` 挂载整个 `/data` 目录；切勿只挂载单个 `.db` 文件。若改为宿主机目录 `./data:/data`，请提前确保宿主机目录对容器内 UID `1000` 可写（`mkdir -p data && chown 1000:1000 data`）。
+- **同机 MQTT Broker**：若 Broker 运行在宿主机 `127.0.0.1:1883`，请将 `POWER_MQTT_BROKER` 改为宿主机局域网 IP、`host.docker.internal` 或改用 `network_mode: host`。
 
 ## 在网页中修改 MQTT
 

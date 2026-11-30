@@ -5,9 +5,9 @@ repo="lzj565/power-monitor"
 service="power-monitor"
 base="/opt/power-monitor"
 release_dir="$base/releases"
-binary="$base/current/power-monitor"
+binary="$base/current"
 unit="/etc/systemd/system/$service.service"
-env_file="/etc/default/$service"
+env_file="/etc/$service"
 
 usage() {
   cat <<'EOF'
@@ -18,9 +18,9 @@ usage() {
 查看服务日志：sudo ./deploy.sh logs
 卸载程序和服务：sudo ./deploy.sh uninstall
 
-首次安装后可编辑 /etc/default/power-monitor 设置 POWER_LISTEN、
+首次安装后可编辑 /etc/power-monitor 设置 POWER_LISTEN、
 POWER_MQTT_BROKER、POWER_MQTT_TOPIC、POWER_MQTT_USER、POWER_MQTT_PASSWORD、
-POWER_TIMEZONE、POWER_PERIOD_SECONDS，然后执行 systemctl restart power-monitor。
+POWER_MQTT_CLIENT_ID、POWER_TIMEZONE、POWER_PERIOD_SECONDS，然后执行 systemctl restart power-monitor。
 数据库保存在 /var/lib/power-monitor，卸载时会保留。
 EOF
 }
@@ -68,10 +68,10 @@ Wants=network-online.target
 Type=simple
 User=power-monitor
 Group=power-monitor
-EnvironmentFile=/etc/default/power-monitor
+EnvironmentFile=/etc/power-monitor
 Environment=POWER_DB=/var/lib/power-monitor/power-monitor.db
 WorkingDirectory=/var/lib/power-monitor
-ExecStart=/opt/power-monitor/current/power-monitor
+ExecStart=/opt/power-monitor/current
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
@@ -100,9 +100,19 @@ install_or_update() {
   fi
   install -d -o power-monitor -g power-monitor -m 0750 /var/lib/power-monitor
   if [[ ! -f "$env_file" ]]; then
-    install -d -m 0755 /etc/default
-    printf 'POWER_LISTEN=%s\nPOWER_TIMEZONE=Asia/Shanghai\nPOWER_PERIOD_SECONDS=300\nPOWER_MQTT_BROKER=tcp://10.0.0.6:1883\nPOWER_MQTT_TOPIC=tele/tasmota_886527/SENSOR\nPOWER_MQTT_USER=lzj\n# POWER_MQTT_PASSWORD=\n' \
-      "${POWER_LISTEN:-:8080}" > "$env_file"
+    install -d -m 0755 /etc
+    cat > "$env_file" <<EOF
+# power-monitor 环境配置（修改后执行 sudo systemctl restart power-monitor 生效）
+POWER_LISTEN=${POWER_LISTEN:-:8080}
+POWER_TIMEZONE=Asia/Shanghai
+POWER_PERIOD_SECONDS=300
+POWER_MQTT_BROKER=tcp://10.0.0.6:1883
+POWER_MQTT_TOPIC=tele/tasmota_886527/SENSOR
+POWER_MQTT_USER=lzj
+# POWER_MQTT_PASSWORD=
+# 默认自动使用 power-monitor-<主机名>，通常无需显式配置；如需固定可取消注释：
+# POWER_MQTT_CLIENT_ID=power-monitor-home
+EOF
     chmod 0600 "$env_file"
   fi
 

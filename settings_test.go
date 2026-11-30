@@ -4,12 +4,25 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestFormatClientID(t *testing.T) {
+	if got := formatClientID("nas", nil); got != "power-monitor-nas" {
+		t.Fatalf("got %q, want power-monitor-nas", got)
+	}
+	if got := formatClientID("", nil); got != "power-monitor" {
+		t.Fatalf("got %q, want power-monitor", got)
+	}
+	if got := formatClientID("ignored", errors.New("boom")); got != "power-monitor" {
+		t.Fatalf("got %q, want power-monitor", got)
+	}
+}
 
 func TestMQTTSettingsAndPassword(t *testing.T) {
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "power.db"))
