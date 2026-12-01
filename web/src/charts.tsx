@@ -1,6 +1,6 @@
 import { useId } from "react"
 import { formatUsage, usageUnits, type UsageMetric } from "./time-of-use-display"
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Legend, Rectangle, XAxis, YAxis } from "recharts"
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, Rectangle, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import type { Day, Point, UsageDay } from "./App"
 
@@ -28,26 +28,85 @@ export function DailyChart({ days, bar, monthly, intraday }: { days: UsagePoint[
         }} />} />
         {bar
           ? <Bar dataKey="energyKwh" fill="var(--color-energyKwh)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-          : <Area dataKey="energyKwh" stroke="var(--color-energyKwh)" strokeWidth={2} type="monotone" fill={`url(#${gradientId})`} dot={days.filter(day => day.energyKwh != null).length === 1 ? { r: 3 } : false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />}
+          : <Area dataKey="energyKwh" stroke="var(--color-energyKwh)" strokeWidth={2} type="natural" fill={`url(#${gradientId})`} dot={days.filter(day => day.energyKwh != null).length === 1 ? { r: 3 } : false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />}
       </Chart>
     </ChartContainer>
   )
 }
 
-export function PowerChart({ data, multiDay, hourlyPeak }: { data: Point[]; multiDay: boolean; hourlyPeak: boolean }) {
+function quarterHourKey(time: string) {
+  const quarter = Math.floor(Number(time.slice(14, 16)) / 15)
+  return time.slice(0, 13) + ":" + quarter + time.slice(19)
+}
+
+function peakPowerByQuarterHour(data: Point[]): Point[] {
+  const peaks: Point[] = []
+  let bucket = ""
+  for (const point of data) {
+    if (point.watts == null) {
+      peaks.push(point)
+      bucket = ""
+      continue
+    }
+
+    const nextBucket = quarterHourKey(point.time)
+    if (nextBucket !== bucket) {
+      peaks.push(point)
+      bucket = nextBucket
+    } else if (point.watts > peaks[peaks.length - 1].watts!) {
+      peaks[peaks.length - 1] = point
+    }
+  }
+  return peaks
+}
+
+function averagePowerByQuarterHour(data: Point[]): Point[] {
+  const averages: Point[] = []
+  let bucket = ""
+  let count = 0
+  let sum = 0
+  let firstTime = ""
+
+  const flush = () => {
+    if (count > 0) averages.push({ time: firstTime, watts: sum / count })
+    count = 0
+    sum = 0
+  }
+
+  for (const point of data) {
+    if (point.watts == null) {
+      flush()
+      averages.push(point)
+      continue
+    }
+
+    const nextBucket = quarterHourKey(point.time)
+    if (nextBucket !== bucket) flush()
+    if (count === 0) firstTime = point.time
+    bucket = nextBucket
+    count++
+    sum += point.watts
+  }
+
+  flush()
+  return averages
+}
+
+export function PowerChart({ data, multiDay, hourlyPeak, quarterHourAverage, smooth, maxTicks }: { data: Point[]; multiDay: boolean; hourlyPeak: boolean; quarterHourAverage: boolean; smooth: boolean; maxTicks: number }) {
   const gradientId = useId()
-  const points = data.map((point) => ({
+  const chartData = smooth ? peakPowerByQuarterHour(data) : quarterHourAverage ? averagePowerByQuarterHour(data) : data
+  const points = chartData.map((point) => ({
     ...point,
     timestamp: Date.parse(point.time),
     clock: point.time.slice(0, 19).replace("T", " "),
   }))
   const readings = points.filter((point) => point.watts != null)
   const ticks = readings
-    .filter((_, index) => index % Math.max(1, Math.ceil(readings.length / 5)) === 0)
+    .filter((_, index) => index % Math.max(1, Math.ceil(readings.length / maxTicks)) === 0)
     .map((point) => point.timestamp)
 
   return (
-    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: hourlyPeak ? "每小时最高功率（W）" : "功率（W）", color: "var(--chart-usage-daily)" } }}>
+    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: smooth ? "15 分钟最高功率（W）" : quarterHourAverage ? "15 分钟平均功率（W）" : hourlyPeak ? "每小时最高功率（W）" : "功率（W）", color: "var(--chart-usage-daily)" } }}>
       <AreaChart accessibilityLayer data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
@@ -80,13 +139,17 @@ export function PowerChart({ data, multiDay, hourlyPeak }: { data: Point[]; mult
           content={<ChartTooltipContent indicator="line" labelFormatter={(_, payload) => payload[0]?.payload.clock} />}
         />
         <Area
-          type="linear"
+          type={smooth ? "natural" : quarterHourAverage ? "monotone" : "linear"}
           dataKey="watts"
           stroke="var(--color-watts)"
           strokeWidth={2}
           fill={`url(#${gradientId})`}
           fillOpacity={1}
-          dot={readings.length < 50 ? { r: 2, fill: "var(--color-watts)", strokeWidth: 0 } : false}
+          dot={quarterHourAverage || smooth ? ({ cx, cy, index }) => {
+            if (cx == null || cy == null || points[index]?.watts == null ||
+                points[index - 1]?.watts != null || points[index + 1]?.watts != null) return null
+            return <circle key={points[index].timestamp} cx={cx} cy={cy} r={2} fill="var(--color-watts)" />
+          } : readings.length < 50 ? { r: 2, fill: "var(--color-watts)", strokeWidth: 0 } : false}
           connectNulls={false}
           isAnimationActive={false}
         />
@@ -100,7 +163,7 @@ const timeOfUseColors = {
   valley: { label: "谷段", color: "var(--chart-usage-valley)" },
 }
 
-export function TimeOfUseChart({ days, metric }: { days: UsageDay[]; metric: UsageMetric }) {
+export function TimeOfUseChart({ days, metric, bar }: { days: UsageDay[]; metric: UsageMetric; bar: boolean }) {
   const unit = usageUnits[metric]
   const data = days.map((day) => {
     const peak = metric === "energy" ? day.peakKwh : day.peakCost
@@ -110,12 +173,12 @@ export function TimeOfUseChart({ days, metric }: { days: UsageDay[]; metric: Usa
       : peak != null && valley != null ? peak + valley : null
     return { date: day.date, coverage: day.coverage, peak, valley, total }
   })
-  const labelWidth = Math.max(48, ...data.map(({ total }) => formatUsage(total, metric).length * 8 + 12))
+  const Chart = bar ? BarChart : LineChart
 
   return (
-    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={`每日峰谷${metric === "energy" ? "电量" : "电费"}图`}>
-      <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" style={{ minWidth: 64 + days.length * labelWidth }} config={timeOfUseColors}>
-        <BarChart accessibilityLayer data={data} margin={{ top: 22, right: 12, bottom: 0, left: 0 }}>
+    <div className="min-w-0" role="region" aria-label={`每日峰谷${metric === "energy" ? "电量" : "电费"}图`}>
+      <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={timeOfUseColors}>
+        <Chart accessibilityLayer data={data} margin={{ top: 22, right: 12, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
           <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={10} tickFormatter={(date: string) => date.slice(5)} minTickGap={10} />
           <YAxis width="auto" tickLine={false} axisLine={false} tickFormatter={(value) => `${value}${unit}`} />
@@ -133,20 +196,26 @@ export function TimeOfUseChart({ days, metric }: { days: UsageDay[]; metric: Usa
               </div>
             )}
           />} />
-          <Bar name="峰段" dataKey="peak" stackId="usage" fill="var(--color-peak)" maxBarSize={54} radius={[0, 0, 4, 4]} isAnimationActive={false} />
-          {/* Keep label positions when the upper segment has zero height. */}
-          <Bar name="谷段" dataKey="valley" stackId="usage" fill="var(--color-valley)" maxBarSize={54} radius={[4, 4, 0, 0]} isAnimationActive={false} shape={<Rectangle />}>
-            <LabelList
-              dataKey="total"
-              position="top"
-              offset={5}
-              fill="var(--foreground)"
-              fontSize={12}
-              fontWeight={600}
-              formatter={(value) => value == null ? "" : formatUsage(Number(value), metric)}
-            />
-          </Bar>
-        </BarChart>
+          {bar ? <>
+            <Bar name="峰段" dataKey="peak" stackId="usage" fill="var(--color-peak)" maxBarSize={54} radius={[0, 0, 4, 4]} isAnimationActive={false} />
+            {/* Keep label positions when the upper segment has zero height. */}
+            <Bar name="谷段" dataKey="valley" stackId="usage" fill="var(--color-valley)" maxBarSize={54} radius={[4, 4, 0, 0]} isAnimationActive={false} shape={<Rectangle />}>
+              <LabelList
+                className="hidden sm:block"
+                dataKey="total"
+                position="top"
+                offset={5}
+                fill="var(--foreground)"
+                fontSize={12}
+                fontWeight={600}
+                formatter={(value) => value == null ? "" : formatUsage(Number(value), metric)}
+              />
+            </Bar>
+          </> : <>
+            <Line type="monotone" name="峰段" dataKey="peak" stroke="var(--color-peak)" strokeWidth={2} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
+            <Line type="monotone" name="谷段" dataKey="valley" stroke="var(--color-valley)" strokeWidth={2} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
+          </>}
+        </Chart>
       </ChartContainer>
     </div>
   )

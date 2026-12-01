@@ -357,12 +357,20 @@ function RefreshStatus({
 
 function PowerDetail({ history = false }: { history?: boolean }) {
   const [range, setRange] = useState("1")
+  const [todayRange, setTodayRange] = useState("6h")
   const multiDay = history && range !== "1"
+  const quarterHourAverage = history && range === "1"
+  const [curve, setCurve] = useChartPreference("today-power", "natural", "linear")
+  const smooth = !history && curve === "natural"
   const reading = useReading<Point[]>(
     history ? "/api/power/history?range=" + range : "/api/power/today"
   )
-  const points = reading?.data
-  const maximum = points?.reduce<Point | undefined>(
+  const allPoints = reading?.data
+  const cutoff = (reading?.updatedAt ?? 0) - 6 * 60 * 60 * 1000
+  const points = history || todayRange === "all"
+    ? allPoints
+    : allPoints?.filter((point) => Date.parse(point.time) >= cutoff)
+  const maximum = allPoints?.reduce<Point | undefined>(
     (max, point) =>
       point.watts != null && (!max || point.watts > max.watts!) ? point : max,
     undefined
@@ -373,11 +381,32 @@ function PowerDetail({ history = false }: { history?: boolean }) {
         <div className="grid gap-1">
           <CardTitle>{history ? "功率历史" : "今日功率"}</CardTitle>
           <CardDescription>
-            电表本地时间 · {multiDay ? "每小时最高功率" : "原始采样"}
+            电表本地时间 · {multiDay ? "每小时最高功率" : quarterHourAverage ? "15 分钟平均功率" : smooth ? "15 分钟最高功率" : "原始采样"}
             {maximum &&
-              ` · 最高 ${display(maximum.watts)} W（${maximum.time.slice(history ? 5 : 11, 19).replace("T", " ")}）`}
+              ` · ${history ? "最高" : "今日最高"} ${display(maximum.watts)} W（${maximum.time.slice(history ? 5 : 11, 19).replace("T", " ")}）`}
           </CardDescription>
         </div>
+        {!history && (
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              className="peer sr-only"
+              type="checkbox"
+              role="switch"
+              checked={smooth}
+              onChange={(event) => setCurve(event.target.checked ? "natural" : "linear")}
+            />
+            <span aria-hidden="true" className="relative h-5 w-9 rounded-full bg-input after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-background after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring" />
+            平滑
+          </label>
+        )}
+        {!history && (
+          <Tabs value={todayRange} onValueChange={setTodayRange} aria-label="今日功率范围">
+            <TabsList>
+              <TabsTrigger value="6h">近 6 小时</TabsTrigger>
+              <TabsTrigger value="all">全天</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
         {history && (
           <Tabs
             value={range}
@@ -395,9 +424,9 @@ function PowerDetail({ history = false }: { history?: boolean }) {
       </CardHeader>
       <CardContent>
         <RefreshStatus reading={reading} />
-        {points && maximum ? (
+        {points && points.some((point) => point.watts != null) ? (
           <Suspense fallback={<Empty>正在加载图表</Empty>}>
-            <PowerChart data={points} multiDay={multiDay} hourlyPeak={multiDay} />
+            <PowerChart data={points} multiDay={multiDay} hourlyPeak={multiDay} quarterHourAverage={quarterHourAverage} smooth={smooth} maxTicks={history ? 5 : 4} />
           </Suspense>
         ) : (
           <Empty>
@@ -511,9 +540,35 @@ function Dashboard() {
   )
 }
 
+
+function useChartPreference<T extends string>(chartId: string, defaultChart: T, alternateChart: T) {
+  const key = "power-monitor:chart:" + chartId
+  const [chart, setChart] = useState<T>(() => {
+    try {
+      const saved = window.localStorage.getItem(key)
+      if (saved === alternateChart) return alternateChart
+    } catch {
+      // Storage may be unavailable in this browser context.
+    }
+    return defaultChart
+  })
+
+  function selectChart(value: string) {
+    if (value !== defaultChart && value !== alternateChart) return
+    setChart(value === alternateChart ? alternateChart : defaultChart)
+    try {
+      window.localStorage.setItem(key, value)
+    } catch {
+      // Keep the selection for this page even if it cannot be saved.
+    }
+  }
+
+  return [chart, selectChart] as const
+}
+
 function DailyUsage() {
   const [days, setDays] = useState("1")
-  const [chart, setChart] = useState("line")
+  const [chart, setChart] = useChartPreference("history", "line", "bar")
   const yearly = days === "year"
   const intraday = days === "1" || days === "3"
   const intervals = useReading<{start:string;end:string;energyKwh:number|null;coverage:number;inProgress:boolean}[]>(intraday ? "/api/energy/intervals?days=" + days : "")
@@ -521,6 +576,7 @@ function DailyUsage() {
   const currentMonth = useReading<History>("/api/energy/daily?days=month", 120000)
   const history = useReading<History>(yearly || intraday ? "" : "/api/energy/daily?days=" + days)
   const timeOfUse = useReading<TimeOfUse>("/api/energy/time-of-use?days=month")
+  const recentTimeOfUse = useReading<TimeOfUse>("/api/energy/time-of-use?days=7")
   const recent = history?.data
   const historyReading = intraday ? intervals : yearly ? months : history
   const usagePoints = intraday ? intervals?.data?.map(({start, end, energyKwh, coverage, inProgress}) => ({
@@ -532,7 +588,7 @@ function DailyUsage() {
   const valley = tariff?.valleyKwh
   const combined = peak != null && valley != null ? peak + valley : 0
   const share = (value: number | null | undefined) =>
-    tariff ? [combined > 0 && value != null ? `有效采样内占比 ${Math.round(value / combined * 100)}%` : "", `覆盖 ${(tariff.coverage * 100).toFixed(1)}%`].filter(Boolean).join(" · ") : "—"
+    tariff ? [combined > 0 && value != null ? `占比${Math.round(value / combined * 100)}%` : "", `覆盖${(tariff.coverage * 100).toFixed(1)}%`].filter(Boolean).join(" · ") : "—"
   const totals = [
     { label: "当月峰段电量", value: display(peak), unit: "kWh", badge: share(peak) },
     { label: "当月谷段电量", value: display(valley), unit: "kWh", badge: share(valley) },
@@ -599,8 +655,8 @@ function DailyUsage() {
         </CardContent>
       </Card>
       <PowerDetail history />
-      <TimeOfUseCard reading={timeOfUse} metric="energy" />
-      <TimeOfUseCard reading={timeOfUse} metric="cost" />
+      <TimeOfUseCard reading={recentTimeOfUse} metric="energy" />
+      <TimeOfUseCard reading={recentTimeOfUse} metric="cost" />
     </main>
   )
 }
@@ -618,6 +674,7 @@ function TimeOfUseCard({
   reading: ReturnType<typeof useReading<TimeOfUse>>
   metric: UsageMetric
 }) {
+  const [chart, setChart] = useChartPreference("time-of-use-" + metric, "bar", "line")
   const usage = reading?.data
   const total = usage?.total
   const hasData = total != null && total.peakKwh != null && total.valleyKwh != null
@@ -631,7 +688,16 @@ function TimeOfUseCard({
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>{metric === "energy" ? "峰谷电量" : "峰谷电费"}</CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>{metric === "energy" ? "峰谷电量" : "峰谷电费"}</CardTitle>
+          <Tabs value={chart} onValueChange={setChart} aria-label={metric === "energy" ? "峰谷电量图表类型" : "峰谷电费图表类型"}>
+            <TabsList>
+              <TabsTrigger value="line">折线图</TabsTrigger>
+              <TabsTrigger value="bar">柱状图</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+        <CardDescription>近 7 天</CardDescription>
         {hasData && (
           <CardDescription>
             峰段 {formatUsage(peak, metric)} {unit} · 谷段 {formatUsage(valley, metric)} {unit}
@@ -649,7 +715,7 @@ function TimeOfUseCard({
         {usage && hasData ? (
           <>
             <Suspense fallback={<Empty>正在加载图表</Empty>}>
-              <TimeOfUseChart days={usage.days} metric={metric} />
+              <TimeOfUseChart days={usage.days} metric={metric} bar={chart === "bar"} />
             </Suspense>
             <p className="mt-2 text-xs text-muted-foreground">
               数据覆盖率 {(usage.total.coverage * 100).toFixed(1)}%

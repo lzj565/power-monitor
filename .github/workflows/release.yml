@@ -4,12 +4,6 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag (e.g. v0.1.0); creates tag on current branch if missing
-        required: true
-        type: string
 
 permissions:
   contents: write
@@ -23,25 +17,9 @@ jobs:
       - name: Resolve release ref and image metadata
         id: meta
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            VERSION="$INPUT_TAG"
-            if [[ ! "$VERSION" =~ ^v[0-9A-Za-z._-]+$ ]]; then
-              echo "::error::Invalid tag '$VERSION'. Use a concrete tag like v0.1.0 (wildcards like * are not allowed)."
-              exit 1
-            fi
-            if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null 2>&1; then
-              git fetch --depth=1 origin "refs/tags/$VERSION:refs/tags/$VERSION"
-              git checkout "refs/tags/$VERSION"
-            else
-              echo "Tag $VERSION not found on origin; building from $GITHUB_REF ($GITHUB_SHA)."
-            fi
-          else
-            VERSION="$REF_NAME"
-          fi
+          VERSION="$RELEASE_TAG"
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
@@ -77,9 +55,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
-          cache-from: |
-            type=gha,scope=release
-            type=gha,scope=ci
+          cache-from: type=gha,scope=release
           cache-to: type=gha,scope=release,mode=max
 
       - name: Create GitHub Release
