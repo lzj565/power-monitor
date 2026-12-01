@@ -1,6 +1,6 @@
 import type { HourlyDay } from "./HourlyHeatmap"
 import { formatUsage, usageUnits, type UsageMetric } from "./time-of-use-display"
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import {
   Activity,
   Zap,
@@ -154,6 +154,7 @@ const isSettingsPage = (hash: string) =>
 const navItem = "flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground"
 
 export default function App() {
+  const content = useRef<HTMLDivElement>(null)
   const [hash, setHash] = useState(window.location.hash)
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -168,7 +169,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", navigate)
   }, [])
   useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 48rem)")
+    const desktop = window.matchMedia("(min-width: 48rem) and (pointer: fine), (min-width: 48rem) and (min-height: 36rem)")
     const closeOnDesktop = (event: MediaQueryListEvent) => {
       if (event.matches) setMobileSettingsOpen(false)
     }
@@ -178,6 +179,9 @@ export default function App() {
   const currentPage = [...pages, ...settingsPages].find((item) => item.id === hash)
     ?? (hash === "#settings" ? settingsPages[0] : pages[0])
   const page = currentPage.id
+  useEffect(() => {
+    content.current?.scrollTo(0, 0)
+  }, [page])
   const inSettings = isSettingsPage(page)
   const navigation = (
     <nav aria-label="主导航" className="grid gap-1">
@@ -221,10 +225,10 @@ export default function App() {
     </nav>
   )
   return (
-    <div className="flex min-h-dvh bg-sidebar [--header-height:3rem] [--sidebar-width:18rem] [--mobile-nav-height:3.75rem]">
+    <div className="flex h-dvh flex-col overflow-hidden bg-sidebar desktop-nav:h-auto desktop-nav:min-h-dvh desktop-nav:flex-row desktop-nav:overflow-visible [--header-height:3rem] [--sidebar-width:18rem] [--mobile-nav-height:3.75rem]">
       <aside
         id="desktop-sidebar"
-        className={`sticky top-0 hidden h-dvh w-(--sidebar-width) shrink-0 overflow-y-auto p-4 text-sidebar-foreground ${sidebarOpen ? "md:block" : ""}`}
+        className={`sticky top-0 hidden h-dvh w-(--sidebar-width) shrink-0 overflow-y-auto p-4 text-sidebar-foreground ${sidebarOpen ? "desktop-nav:block" : ""}`}
       >
         <a href="#monitor" className="mb-5 flex items-center gap-3 rounded-md px-2 py-1 text-sm font-semibold hover:bg-sidebar-accent">
           <span className="grid size-8 place-items-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
@@ -234,25 +238,25 @@ export default function App() {
         </a>
         {navigation}
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col bg-background max-md:pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom))] md:m-2 md:rounded-xl md:border md:shadow-xs">
+      <div ref={content} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background desktop-nav:overflow-visible desktop-nav:m-2 desktop-nav:rounded-xl desktop-nav:border desktop-nav:shadow-xs">
         <header className="flex h-(--header-height) shrink-0 items-center gap-3 border-b px-4 sm:px-6">
           <button
             type="button"
             aria-label={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
             aria-expanded={sidebarOpen}
             aria-controls="desktop-sidebar"
-            className="hidden size-8 place-items-center rounded-md hover:bg-muted md:grid"
+            className="hidden size-8 place-items-center rounded-md hover:bg-muted desktop-nav:grid"
             onClick={() => setSidebarOpen((open) => !open)}
           >
             <PanelLeft className="size-4" aria-hidden="true" />
           </button>
-          <span aria-hidden="true" className="hidden h-4 border-l md:block" />
+          <span aria-hidden="true" className="hidden h-4 border-l desktop-nav:block" />
           {inSettings && <span className="text-sm text-muted-foreground">设置 /</span>}
           <span className="text-sm font-medium">{currentPage.label}</span>
           <Sheet open={mobileSettingsOpen} onOpenChange={setMobileSettingsOpen}>
             <SheetTrigger
               render={<Button variant="ghost" />}
-              className="ml-auto h-11 md:hidden"
+              className="ml-auto h-11 desktop-nav:hidden"
             >
               <Settings aria-hidden="true" />
               设置
@@ -286,7 +290,7 @@ export default function App() {
       </div>
       <nav
         aria-label="主导航"
-        className="fixed inset-x-0 bottom-0 z-40 border-t bg-background pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden"
+        className="shrink-0 border-t bg-background pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] desktop-nav:hidden"
       >
         <div className="grid h-[calc(var(--mobile-nav-height)-1px)] grid-cols-2 gap-2 px-3 py-1.5">
           {pages.map(({ id, label, icon: Icon }) => (
@@ -357,20 +361,14 @@ function RefreshStatus({
 
 function PowerDetail({ history = false }: { history?: boolean }) {
   const [range, setRange] = useState("1")
-  const [todayRange, setTodayRange] = useState("6h")
+  const [liveRange, setLiveRange] = useState("6h")
   const multiDay = history && range !== "1"
   const quarterHourAverage = history && range === "1"
   const [curve, setCurve] = useChartPreference("today-power", "natural", "linear")
   const smooth = !history && curve === "natural"
-  const reading = useReading<Point[]>(
-    history ? "/api/power/history?range=" + range : "/api/power/today"
-  )
-  const allPoints = reading?.data
-  const cutoff = (reading?.updatedAt ?? 0) - 6 * 60 * 60 * 1000
-  const points = history || todayRange === "all"
-    ? allPoints
-    : allPoints?.filter((point) => Date.parse(point.time) >= cutoff)
-  const maximum = allPoints?.reduce<Point | undefined>(
+  const reading = useReading<Point[]>("/api/power/history?range=" + (history ? range : liveRange))
+  const points = reading?.data
+  const maximum = points?.reduce<Point | undefined>(
     (max, point) =>
       point.watts != null && (!max || point.watts > max.watts!) ? point : max,
     undefined
@@ -379,11 +377,11 @@ function PowerDetail({ history = false }: { history?: boolean }) {
     <Card className="min-w-0">
       <CardHeader className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
-          <CardTitle>{history ? "功率历史" : "今日功率"}</CardTitle>
+          <CardTitle>{history ? "功率历史" : "功率趋势"}</CardTitle>
           <CardDescription>
             电表本地时间 · {multiDay ? "每小时最高功率" : quarterHourAverage ? "15 分钟平均功率" : smooth ? "15 分钟最高功率" : "原始采样"}
             {maximum &&
-              ` · ${history ? "最高" : "今日最高"} ${display(maximum.watts)} W（${maximum.time.slice(history ? 5 : 11, 19).replace("T", " ")}）`}
+              ` · 最高 ${display(maximum.watts)} W（${maximum.time.slice(5, history ? 19 : 16).replace("T", " ")}）`}
           </CardDescription>
         </div>
         {!history && (
@@ -400,10 +398,10 @@ function PowerDetail({ history = false }: { history?: boolean }) {
           </label>
         )}
         {!history && (
-          <Tabs value={todayRange} onValueChange={setTodayRange} aria-label="今日功率范围">
+          <Tabs value={liveRange} onValueChange={setLiveRange} aria-label="功率趋势范围">
             <TabsList>
               <TabsTrigger value="6h">近 6 小时</TabsTrigger>
-              <TabsTrigger value="all">全天</TabsTrigger>
+              <TabsTrigger value="24h">近 24 小时</TabsTrigger>
             </TabsList>
           </Tabs>
         )}

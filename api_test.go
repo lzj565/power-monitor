@@ -197,3 +197,40 @@ func TestPowerRangesAndYearOfMonths(t *testing.T) {
 		t.Fatalf("unexpected months: %s", w.Body)
 	}
 }
+
+func TestRollingPowerAcrossMidnight(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "power.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	s := service{db: db, topic: "test", zone: time.FixedZone("UTC+8", 8*3600), period: 300}
+	now := time.Date(2026, 12, 2, 2, 0, 0, 0, s.zone)
+	for i, offset := range []time.Duration{-24*time.Hour - time.Second, -24 * time.Hour, -6*time.Hour - time.Second, -6 * time.Hour, 0, time.Second} {
+		at := now.Add(offset)
+		payload := fmt.Sprintf(`{"Time":"%s","ENERGY":{"Power":%d}}`, at.Format(time.RFC3339), []int{1000, 5, 900, 30, 0, 999}[i])
+		if err := s.ingest([]byte(payload), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for period, want := range map[string][]float64{"6h": {30, 0}, "24h": {5, 900, 30, 0}} {
+		w := httptest.NewRecorder()
+		s.powerAt(w, httptest.NewRequest("GET", "/api/power/history?range="+period, nil), now)
+		var points []powerPoint
+		if err := json.Unmarshal(w.Body.Bytes(), &points); err != nil {
+			t.Fatal(err)
+		}
+		var got []float64
+		for _, p := range points {
+			if p.Watts != nil {
+				got = append(got, *p.Watts)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("range %s: got %v, want %v", period, got, want)
+		}
+	}
+}

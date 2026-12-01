@@ -3,6 +3,12 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 
+@custom-variant desktop-nav {
+    @media (min-width: 48rem) and (pointer: fine), (min-width: 48rem) and (min-height: 36rem) {
+        @slot;
+    }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

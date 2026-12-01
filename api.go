@@ -249,7 +249,10 @@ type powerPoint struct {
 }
 
 func (s service) power(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().In(s.zone)
+	s.powerAt(w, r, time.Now().In(s.zone))
+}
+
+func (s service) powerAt(w http.ResponseWriter, r *http.Request, now time.Time) {
 	day := now.Format(time.DateOnly)
 	queryParams := r.URL.Query()
 	period := queryParams.Get("range")
@@ -269,6 +272,11 @@ func (s service) power(w http.ResponseWriter, r *http.Request) {
 	var cutoff int64
 	switch period {
 	case "":
+	case "6h", "24h":
+		duration, _ := time.ParseDuration(period)
+		from := now.Add(-duration)
+		start = from.Format(time.DateOnly)
+		cutoff = from.Unix()
 	case "yesterday":
 		day = now.AddDate(0, 0, -1).Format(time.DateOnly)
 		start = day
@@ -289,7 +297,12 @@ func (s service) power(w http.ResponseWriter, r *http.Request) {
 	if hourly {
 		query = `SELECT sampled_at_utc,power_w FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY sampled_at_utc/3600 ORDER BY power_w DESC,sampled_at_utc) AS peak FROM (` + query + `)) WHERE peak=1`
 	}
-	rows, err := s.db.QueryContext(r.Context(), query+" ORDER BY sampled_at_utc", s.topic, start, day, cutoff)
+	args := []any{s.topic, start, day, cutoff}
+	if period == "6h" || period == "24h" {
+		query += " AND sampled_at_utc <= ?"
+		args = append(args, now.Unix())
+	}
+	rows, err := s.db.QueryContext(r.Context(), query+" ORDER BY sampled_at_utc", args...)
 	if err != nil {
 		respond(w, nil, err)
 		return
