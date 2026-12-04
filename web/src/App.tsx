@@ -324,24 +324,28 @@ function SettingsPage({ tariff, title }: { tariff: boolean; title: string }) {
   )
 }
 
-function MetricCards({ cards, fitHeadings = false }: {
+function MetricCards({ cards, singleRow = false }: {
   cards: { label: string; value: string; unit: string; badge: string }[]
-  fitHeadings?: boolean
+  singleRow?: boolean
 }) {
   return (
-    <div className={fitHeadings
-      ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3"
+    <div className={singleRow
+      ? "grid grid-cols-4 gap-1.5 sm:gap-3"
       : "grid grid-cols-2 gap-3 xl:grid-cols-4"}>
       {cards.map(({ label, value, unit, badge }) => (
-        <Card key={label} className="min-w-0 gap-3 bg-linear-to-b from-card to-muted/40 py-4">
-          <CardHeader className={fitHeadings
-            ? "flex flex-nowrap items-center justify-between gap-2 px-3 whitespace-nowrap sm:px-4"
+        <Card key={label} className={`min-w-0 bg-linear-to-b from-card to-muted/40 ${singleRow ? "gap-2 py-2 sm:gap-3 sm:py-4" : "gap-3 py-4"}`}>
+          <CardHeader className={singleRow
+            ? "flex flex-wrap items-center justify-between gap-1 px-1.5 sm:gap-2 sm:px-4"
             : "flex flex-wrap items-start justify-between gap-2 px-3 sm:px-4"}>
-            <CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle>
-            {(!fitHeadings || badge) && <Badge variant="outline">{badge}</Badge>}
+            <CardTitle className={`font-medium text-muted-foreground ${singleRow ? "min-w-0 text-xs sm:text-sm" : "text-sm"}`}>{label}</CardTitle>
+            {(!singleRow || badge) && (
+              <Badge variant="outline" className={singleRow ? "h-auto max-w-full px-1 text-[10px] leading-tight wrap-anywhere whitespace-normal sm:px-2 sm:text-xs" : undefined}>
+                {badge}
+              </Badge>
+            )}
           </CardHeader>
-          <CardContent className="flex flex-wrap items-baseline gap-x-1.5 px-3 sm:px-4">
-            <strong className="text-2xl font-semibold tracking-tight tabular-nums">{value}</strong>
+          <CardContent className={`flex flex-wrap items-baseline gap-x-1.5 ${singleRow ? "mt-auto px-1.5 sm:px-4" : "px-3 sm:px-4"}`}>
+            <strong className={`font-semibold tracking-tight tabular-nums ${singleRow ? "min-w-0 text-base wrap-anywhere sm:text-2xl" : "text-2xl"}`}>{value}</strong>
             <span className="text-xs text-muted-foreground">{unit}</span>
           </CardContent>
         </Card>
@@ -607,7 +611,7 @@ function DailyUsage() {
         <BarChart3 className="size-6 text-muted-foreground" aria-hidden="true" />
         用电统计
       </h1>
-      <MetricCards cards={totals} fitHeadings />
+      <MetricCards cards={totals} singleRow />
       <RefreshStatus reading={historyReading}/>
       <RefreshStatus reading={currentMonth}/>
       <RefreshStatus reading={timeOfUse}/>
