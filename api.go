@@ -272,7 +272,7 @@ func (s service) powerAt(w http.ResponseWriter, r *http.Request, now time.Time) 
 	var cutoff int64
 	switch period {
 	case "":
-	case "6h", "24h":
+	case "6h", "12h", "24h":
 		duration, _ := time.ParseDuration(period)
 		from := now.Add(-duration)
 		start = from.Format(time.DateOnly)
@@ -298,7 +298,7 @@ func (s service) powerAt(w http.ResponseWriter, r *http.Request, now time.Time) 
 		query = `SELECT sampled_at_utc,power_w FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY sampled_at_utc/3600 ORDER BY power_w DESC,sampled_at_utc) AS peak FROM (` + query + `)) WHERE peak=1`
 	}
 	args := []any{s.topic, start, day, cutoff}
-	if period == "6h" || period == "24h" {
+	if period == "6h" || period == "12h" || period == "24h" {
 		query += " AND sampled_at_utc <= ?"
 		args = append(args, now.Unix())
 	}

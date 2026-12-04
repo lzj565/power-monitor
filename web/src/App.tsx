@@ -379,7 +379,7 @@ function PowerDetail({ history = false }: { history?: boolean }) {
         <div className="grid gap-1">
           <CardTitle>{history ? "功率历史" : "功率趋势"}</CardTitle>
           <CardDescription>
-            电表本地时间 · {multiDay ? "每小时最高功率" : quarterHourAverage ? "15 分钟平均功率" : smooth ? "15 分钟最高功率" : "原始采样"}
+            电表本地时间 · {multiDay ? "每 1h 最高功率" : quarterHourAverage ? "15 分钟平均功率" : smooth ? "15 分钟最高功率" : "原始采样"}
             {maximum &&
               ` · 最高 ${display(maximum.watts)} W（${maximum.time.slice(5, history ? 19 : 16).replace("T", " ")}）`}
           </CardDescription>
@@ -400,8 +400,9 @@ function PowerDetail({ history = false }: { history?: boolean }) {
         {!history && (
           <Tabs value={liveRange} onValueChange={setLiveRange} aria-label="功率趋势范围">
             <TabsList>
-              <TabsTrigger value="6h">近 6 小时</TabsTrigger>
-              <TabsTrigger value="24h">近 24 小时</TabsTrigger>
+              <TabsTrigger value="6h">近 6h</TabsTrigger>
+              <TabsTrigger value="12h">近 12h</TabsTrigger>
+              <TabsTrigger value="24h">近 24h</TabsTrigger>
             </TabsList>
           </Tabs>
         )}
@@ -502,7 +503,7 @@ function Dashboard() {
 
       <Card className="min-w-0">
         <CardHeader>
-          <CardTitle>每小时用电</CardTitle>
+          <CardTitle>每 1h 用电</CardTitle>
           <CardDescription>近 7 天 · 用电量（kWh） · 应用本地时间</CardDescription>
         </CardHeader>
         <CardContent>
@@ -512,7 +513,7 @@ function Dashboard() {
               <HourlyHeatmap days={hourly.data} />
             </Suspense>
           ) : (
-            <Empty>{hourly?.error ? "小时用电加载失败" : hourly ? "近 7 天暂无小时用电数据" : "正在加载"}</Empty>
+            <Empty>{hourly?.error ? "1h 用电加载失败" : hourly ? "近 7 天暂无 1h 用电数据" : "正在加载"}</Empty>
           )}
         </CardContent>
       </Card>
@@ -608,7 +609,7 @@ function DailyUsage() {
         <CardHeader className="flex flex-wrap items-start justify-between gap-3">
           <div className="grid gap-1">
             <CardTitle>历史用电</CardTitle>
-            <CardDescription>{days === "1" ? "每半小时用电" : days === "3" ? "每小时用电" : yearly ? "按月累计 · 含本月" : "按天累计 · 含今天"}</CardDescription>
+            <CardDescription>{days === "1" ? "每 0.5h 用电" : days === "3" ? "每 1h 用电" : yearly ? "按月累计 · 含本月" : "按天累计 · 含今天"}</CardDescription>
           </div>
           <select className="rounded-md border bg-background px-2 py-1 text-sm sm:hidden" aria-label="用电统计范围" value={days} onChange={event => setDays(event.target.value)}>
             <option value="1">近 1 天</option><option value="3">近 3 天</option>

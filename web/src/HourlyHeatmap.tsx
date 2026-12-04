@@ -41,7 +41,7 @@ export default function HourlyHeatmap({
       <div
         className="overflow-x-auto pb-2"
         role="region"
-        aria-label="近 7 天每小时用电热力图"
+        aria-label="近 7 天每 1h 用电热力图"
       >
         <table className="w-full min-w-[42rem] table-fixed border-separate border-spacing-1 text-xs">
           <thead>

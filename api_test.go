@@ -209,14 +209,14 @@ func TestRollingPowerAcrossMidnight(t *testing.T) {
 	}
 	s := service{db: db, topic: "test", zone: time.FixedZone("UTC+8", 8*3600), period: 300}
 	now := time.Date(2026, 12, 2, 2, 0, 0, 0, s.zone)
-	for i, offset := range []time.Duration{-24*time.Hour - time.Second, -24 * time.Hour, -6*time.Hour - time.Second, -6 * time.Hour, 0, time.Second} {
+	for i, offset := range []time.Duration{-24*time.Hour - time.Second, -24 * time.Hour, -12*time.Hour - time.Second, -12 * time.Hour, -6*time.Hour - time.Second, -6 * time.Hour, 0, time.Second} {
 		at := now.Add(offset)
-		payload := fmt.Sprintf(`{"Time":"%s","ENERGY":{"Power":%d}}`, at.Format(time.RFC3339), []int{1000, 5, 900, 30, 0, 999}[i])
+		payload := fmt.Sprintf(`{"Time":"%s","ENERGY":{"Power":%d}}`, at.Format(time.RFC3339), []int{1000, 5, 10, 20, 900, 30, 0, 999}[i])
 		if err := s.ingest([]byte(payload), now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for period, want := range map[string][]float64{"6h": {30, 0}, "24h": {5, 900, 30, 0}} {
+	for period, want := range map[string][]float64{"6h": {30, 0}, "12h": {20, 900, 30, 0}, "24h": {5, 10, 20, 900, 30, 0}} {
 		w := httptest.NewRecorder()
 		s.powerAt(w, httptest.NewRequest("GET", "/api/power/history?range="+period, nil), now)
 		var points []powerPoint

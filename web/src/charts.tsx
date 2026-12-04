@@ -106,7 +106,7 @@ export function PowerChart({ data, multiDay, hourlyPeak, quarterHourAverage, smo
     .map((point) => point.timestamp)
 
   return (
-    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: smooth ? "15 分钟最高功率（W）" : quarterHourAverage ? "15 分钟平均功率（W）" : hourlyPeak ? "每小时最高功率（W）" : "功率（W）", color: "var(--chart-usage-daily)" } }}>
+    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: smooth ? "15 分钟最高功率（W）" : quarterHourAverage ? "15 分钟平均功率（W）" : hourlyPeak ? "每 1h 最高功率（W）" : "功率（W）", color: "var(--chart-usage-daily)" } }}>
       <AreaChart accessibilityLayer data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
