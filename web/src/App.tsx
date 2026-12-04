@@ -325,22 +325,34 @@ function SettingsPage({ tariff, title }: { tariff: boolean; title: string }) {
 }
 
 function MetricCards({ cards, singleRow = false }: {
-  cards: { label: string; value: string; unit: string; badge: string }[]
+  cards: { label: string; shortLabel?: string; shortBadge?: string; value: string; unit: string; badge: string }[]
   singleRow?: boolean
 }) {
   return (
     <div className={singleRow
       ? "grid grid-cols-4 gap-1.5 sm:gap-3"
       : "grid grid-cols-2 gap-3 xl:grid-cols-4"}>
-      {cards.map(({ label, value, unit, badge }) => (
-        <Card key={label} className={`min-w-0 bg-linear-to-b from-card to-muted/40 ${singleRow ? "gap-2 py-2 sm:gap-3 sm:py-4" : "gap-3 py-4"}`}>
+      {cards.map(({ label, shortLabel, shortBadge, value, unit, badge }) => (
+        <Card key={label} className={`min-w-0 bg-linear-to-b from-card to-muted/40 ${singleRow ? "@container gap-2 py-2 sm:gap-3 sm:py-4" : "gap-3 py-4"}`}>
           <CardHeader className={singleRow
-            ? "flex flex-wrap items-center justify-between gap-1 px-1.5 sm:gap-2 sm:px-4"
+            ? "flex flex-nowrap items-center justify-between gap-px px-0.5 @min-[10rem]:gap-2 @min-[10rem]:px-3"
             : "flex flex-wrap items-start justify-between gap-2 px-3 sm:px-4"}>
-            <CardTitle className={`font-medium text-muted-foreground ${singleRow ? "min-w-0 text-xs sm:text-sm" : "text-sm"}`}>{label}</CardTitle>
+            <CardTitle className={`font-medium text-muted-foreground ${singleRow ? "text-[10px] whitespace-nowrap @min-[10rem]:text-xs @min-[11rem]:text-sm" : "text-sm"}`}>
+              {shortLabel ? (
+                <>
+                  <span className="sr-only @min-[10rem]:not-sr-only">{label}</span>
+                  <span aria-hidden="true" className="@min-[10rem]:hidden">{shortLabel}</span>
+                </>
+              ) : label}
+            </CardTitle>
             {(!singleRow || badge) && (
-              <Badge variant="outline" className={singleRow ? "h-auto max-w-full px-1 text-[10px] leading-tight wrap-anywhere whitespace-normal sm:px-2 sm:text-xs" : undefined}>
-                {badge}
+              <Badge variant="outline" className={singleRow ? "h-auto px-0 text-[9px] leading-tight @min-[10rem]:px-1 @min-[10rem]:text-[10px] @min-[11rem]:px-2 @min-[11rem]:text-xs" : undefined}>
+                {shortBadge ? (
+                  <>
+                    <span className="sr-only @min-[10rem]:not-sr-only">{badge}</span>
+                    <span aria-hidden="true" className="@min-[10rem]:hidden">{shortBadge}</span>
+                  </>
+                ) : badge}
               </Badge>
             )}
           </CardHeader>
@@ -595,14 +607,13 @@ function DailyUsage() {
   const peak = tariff?.peakKwh
   const valley = tariff?.valleyKwh
   const combined = peak != null && valley != null ? peak + valley : 0
-  const coverage = tariff && tariff.coverage < 1 ? `${(tariff.coverage * 100).toFixed(1)}%` : ""
   const share = (value: number | null | undefined) =>
-    tariff ? [combined > 0 && value != null ? `占比${Math.round(value / combined * 100)}%` : "", coverage && `覆盖${coverage}`].filter(Boolean).join(" · ") : "—"
+    combined > 0 && value != null ? `占比${Math.round(value / combined * 100)}%` : "—"
   const totals = [
-    { label: "当月峰段电量", value: display(peak), unit: "kWh", badge: share(peak) },
-    { label: "当月谷段电量", value: display(valley), unit: "kWh", badge: share(valley) },
-    { label: "当月电量", value: display(currentMonth?.data?.availableKwh), unit: "kWh", badge: "电表读数" },
-    { label: "当月电费", value: formatUsage(tariff?.totalCost ?? null, "cost"), unit: "元", badge: tariff ? ["估算", coverage && `覆盖 ${coverage}`].filter(Boolean).join(" · ") : "—" },
+    { label: "当月峰段电量", shortLabel: "峰段", value: display(peak), unit: "kWh", badge: share(peak) },
+    { label: "当月谷段电量", shortLabel: "谷段", value: display(valley), unit: "kWh", badge: share(valley) },
+    { label: "当月电量", shortLabel: "总电量", shortBadge: "读数", value: display(currentMonth?.data?.availableKwh), unit: "kWh", badge: "电表读数" },
+    { label: "当月电费", shortLabel: "电费", value: formatUsage(tariff?.totalCost ?? null, "cost"), unit: "元", badge: tariff ? "估算" : "—" },
   ]
 
   return (
