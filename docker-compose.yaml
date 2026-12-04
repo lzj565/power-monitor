@@ -1,6 +1,7 @@
 services:
   power-monitor:
     image: ghcr.io/lzj565/power-monitor:${POWER_VERSION:-latest}
+    user: "${POWER_UID:-501}:${POWER_GID:-20}"
     # 如需本地从源码构建而不是拉取 GHCR 镜像，可取消注释并使用 docker compose up -d --build：
     # build:
     #   context: .
