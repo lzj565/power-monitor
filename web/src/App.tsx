@@ -324,16 +324,21 @@ function SettingsPage({ tariff, title }: { tariff: boolean; title: string }) {
   )
 }
 
-function MetricCards({ cards }: {
+function MetricCards({ cards, fitHeadings = false }: {
   cards: { label: string; value: string; unit: string; badge: string }[]
+  fitHeadings?: boolean
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className={fitHeadings
+      ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3"
+      : "grid grid-cols-2 gap-3 xl:grid-cols-4"}>
       {cards.map(({ label, value, unit, badge }) => (
         <Card key={label} className="min-w-0 gap-3 bg-linear-to-b from-card to-muted/40 py-4">
-          <CardHeader className="flex flex-wrap items-start justify-between gap-2 px-3 sm:px-4">
+          <CardHeader className={fitHeadings
+            ? "flex flex-nowrap items-center justify-between gap-2 px-3 whitespace-nowrap sm:px-4"
+            : "flex flex-wrap items-start justify-between gap-2 px-3 sm:px-4"}>
             <CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle>
-            <Badge variant="outline">{badge}</Badge>
+            {(!fitHeadings || badge) && <Badge variant="outline">{badge}</Badge>}
           </CardHeader>
           <CardContent className="flex flex-wrap items-baseline gap-x-1.5 px-3 sm:px-4">
             <strong className="text-2xl font-semibold tracking-tight tabular-nums">{value}</strong>
@@ -586,13 +591,14 @@ function DailyUsage() {
   const peak = tariff?.peakKwh
   const valley = tariff?.valleyKwh
   const combined = peak != null && valley != null ? peak + valley : 0
+  const coverage = tariff && tariff.coverage < 1 ? `${(tariff.coverage * 100).toFixed(1)}%` : ""
   const share = (value: number | null | undefined) =>
-    tariff ? [combined > 0 && value != null ? `占比${Math.round(value / combined * 100)}%` : "", `覆盖${(tariff.coverage * 100).toFixed(1)}%`].filter(Boolean).join(" · ") : "—"
+    tariff ? [combined > 0 && value != null ? `占比${Math.round(value / combined * 100)}%` : "", coverage && `覆盖${coverage}`].filter(Boolean).join(" · ") : "—"
   const totals = [
     { label: "当月峰段电量", value: display(peak), unit: "kWh", badge: share(peak) },
     { label: "当月谷段电量", value: display(valley), unit: "kWh", badge: share(valley) },
     { label: "当月电量", value: display(currentMonth?.data?.availableKwh), unit: "kWh", badge: "电表读数" },
-    { label: "当月电费", value: formatUsage(tariff?.totalCost ?? null, "cost"), unit: "元", badge: tariff ? `估算 · 覆盖 ${(tariff.coverage * 100).toFixed(1)}%` : "—" },
+    { label: "当月电费", value: formatUsage(tariff?.totalCost ?? null, "cost"), unit: "元", badge: tariff ? ["估算", coverage && `覆盖 ${coverage}`].filter(Boolean).join(" · ") : "—" },
   ]
 
   return (
@@ -601,7 +607,7 @@ function DailyUsage() {
         <BarChart3 className="size-6 text-muted-foreground" aria-hidden="true" />
         用电统计
       </h1>
-      <MetricCards cards={totals} />
+      <MetricCards cards={totals} fitHeadings />
       <RefreshStatus reading={historyReading}/>
       <RefreshStatus reading={currentMonth}/>
       <RefreshStatus reading={timeOfUse}/>
