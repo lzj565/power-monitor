@@ -330,8 +330,8 @@ function MetricCards({ cards, singleRow = false }: {
 }) {
   return (
     <div className={singleRow
-      ? "grid grid-cols-4 gap-1.5 sm:gap-3"
-      : "grid grid-cols-2 gap-3 xl:grid-cols-4"}>
+      ? "grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3"
+      : "grid grid-cols-2 gap-3 sm:grid-cols-3"}>
       {cards.map(({ label, shortLabel, shortBadge, value, unit, badge }) => (
         <Card key={label} className={`min-w-0 bg-linear-to-b from-card to-muted/40 ${singleRow ? "@container gap-2 py-2 sm:gap-3 sm:py-4" : "gap-3 py-4"}`}>
           <CardHeader className={singleRow
@@ -371,7 +371,8 @@ function RefreshStatus({
 }: {
   reading?: { error?: boolean; updatedAt?: number }
 }) {
-  if (!reading?.error || !reading.updatedAt) return null
+  if (!reading?.error) return null
+  if (!reading.updatedAt) return <p role="status" className="text-sm text-muted-foreground">加载失败，页面将自动重试。</p>
   return (
     <p role="status" className="text-sm text-muted-foreground">
       刷新失败，显示 {new Date(reading.updatedAt).toLocaleTimeString("zh-CN")}{" "}
@@ -406,20 +407,23 @@ function PowerDetail({ history = false }: { history?: boolean }) {
           </CardDescription>
         </div>
         {!history && (
-          <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              className="peer sr-only"
-              type="checkbox"
-              role="switch"
-              checked={smooth}
-              onChange={(event) => setCurve(event.target.checked ? "natural" : "linear")}
-            />
-            <span aria-hidden="true" className="relative h-5 w-9 rounded-full bg-input after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-background after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring" />
-            平滑
-          </label>
+          <Tabs value={curve} onValueChange={setCurve}>
+            <TabsList aria-label="功率统计口径">
+              <TabsTrigger value="linear">原始采样</TabsTrigger>
+              <TabsTrigger value="natural">15 分钟最高功率</TabsTrigger>
+            </TabsList>
+          </Tabs>
         )}
+        <select className="rounded-md border bg-background px-2 py-1 text-sm sm:hidden"
+          aria-label={history ? "功率历史范围" : "功率趋势范围"}
+          value={history ? range : liveRange}
+          onChange={event => (history ? setRange : setLiveRange)(event.target.value)}>
+          {(history ? ["1", "3", "7", "30"] : ["6h", "12h", "24h"]).map(value =>
+            <option key={value} value={value}>近 {value}{history ? " 天" : ""}</option>
+          )}
+        </select>
         {!history && (
-          <Tabs value={liveRange} onValueChange={setLiveRange} aria-label="功率趋势范围">
+          <Tabs className="hidden sm:flex" value={liveRange} onValueChange={setLiveRange} aria-label="功率趋势范围">
             <TabsList>
               <TabsTrigger value="6h">近 6h</TabsTrigger>
               <TabsTrigger value="12h">近 12h</TabsTrigger>
@@ -428,7 +432,7 @@ function PowerDetail({ history = false }: { history?: boolean }) {
           </Tabs>
         )}
         {history && (
-          <Tabs
+          <Tabs className="hidden sm:flex"
             value={range}
             onValueChange={setRange}
             aria-label="功率历史范围"
@@ -474,14 +478,13 @@ function Dashboard() {
     { label: "今日用电", value: display(summary?.today.energyKwh), unit: "kWh", badge: summary ? dayBadges[summary.today.status] : "—" },
     { label: "昨日用电", value: display(summary?.yesterday.energyKwh), unit: "kWh", badge: summary ? dayBadges[summary.yesterday.status] : "—" },
     { label: "电表累计", value: display(latest?.total), unit: "kWh", badge: readingBadge(latest?.total) },
-    { label: "最新有功功率", value: display(latest?.power), unit: "W", badge: readingBadge(latest?.power) },
   ]
   return (
     <main className="mx-auto w-full min-w-0 max-w-7xl space-y-5 px-4 py-8 sm:px-8">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-5">
         <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight">
           <Activity className="size-6 text-muted-foreground" />
-          实时监控
+          最新有功功率 {display(latest?.power)} W
         </h1>
         <div
           className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
@@ -604,6 +607,9 @@ function DailyUsage() {
     detail: `${start.replace("T"," ")} → ${end.replace("T"," ")} · ${inProgress ? "进行中 · " : ""}${coverage === 0 ? "缺少采样" : coverage === 1 ? "采样完整" : "部分采样"} · 覆盖率 ${(coverage * 100).toFixed(1)}%`,
   })) : yearly ? months?.data?.map(month => ({date:month.month, energyKwh:month.energyKwh, detail:`有读数 ${month.observedDays} 天`})) : recent?.days
   const tariff = timeOfUse?.data?.total
+  const monthlyCoverage = tariff && tariff.coverage < 1
+    ? `${(tariff.coverage * 100).toFixed(1)}`
+    : null
   const peak = tariff?.peakKwh
   const valley = tariff?.valleyKwh
   const combined = peak != null && valley != null ? peak + valley : 0
@@ -622,8 +628,15 @@ function DailyUsage() {
         <BarChart3 className="size-6 text-muted-foreground" aria-hidden="true" />
         用电统计
       </h1>
-      <MetricCards cards={totals} singleRow />
-      <RefreshStatus reading={historyReading}/>
+      <div className="space-y-2">
+        <h2 className="font-semibold">本月</h2>
+        <MetricCards cards={totals} singleRow />
+        {monthlyCoverage !== null && (
+          <p className="text-xs text-muted-foreground">
+            当月峰谷采样覆盖率{monthlyCoverage === "100.0" ? "接近 100%" : ` ${monthlyCoverage}%`}，峰谷占比和电费估算基于有效采样。
+          </p>
+        )}
+      </div>
       <RefreshStatus reading={currentMonth}/>
       <RefreshStatus reading={timeOfUse}/>
       <Card className="min-w-0">
@@ -652,6 +665,7 @@ function DailyUsage() {
           </Tabs>
         </CardHeader>
         <CardContent>
+          <RefreshStatus reading={historyReading}/>
           {usagePoints?.some(point => point.energyKwh != null) ? (
             <Suspense fallback={<Empty>正在加载图表</Empty>}>
               <DailyChart days={usagePoints} bar={chart === "bar"} monthly={yearly} intraday={intraday} />
