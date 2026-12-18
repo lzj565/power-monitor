@@ -41,7 +41,7 @@ export default function HourlyHeatmap({
       <div
         className="overflow-x-auto pb-2"
         role="region"
-        aria-label="近 7 天每 1h 用电热力图"
+        aria-label="近 7 天每小时 用电热力图"
       >
         <table className="w-full min-w-[42rem] table-fixed border-separate border-spacing-1 text-xs">
           <thead>
@@ -101,6 +101,7 @@ export default function HourlyHeatmap({
                             ? 0
                             : -1
                         }
+                        aria-pressed={active?.date === day.date && active?.hour === reading.hour}
                         data-cell={row * 24 + reading.hour}
                         onFocus={() => {
                           select()
@@ -132,7 +133,7 @@ export default function HourlyHeatmap({
                             ?.focus()
                         }}
                         onClick={select}
-                        className={`block h-6 w-full rounded-sm border focus-visible:outline-2 focus-visible:outline-ring ${cell}`}
+                        className={`block aria-pressed:ring-2 aria-pressed:ring-foreground h-7 w-full rounded-sm border focus-visible:outline-2 focus-visible:outline-ring ${cell}`}
                         style={{ backgroundColor: color }}
                       />
                     </td>

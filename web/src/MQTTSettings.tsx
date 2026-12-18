@@ -1,3 +1,4 @@
+import { Alert, Skeleton, Toast } from "./Feedback"
 import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
@@ -66,6 +67,15 @@ export default function MQTTSettings() {
   const [busy, setBusy] = useState(false)
   const [offline, setOffline] = useState(false)
   const [scanning, setScanning] = useState(false)
+  const [remaining, setRemaining] = useState(30)
+  useEffect(() => {
+    if (!scanning) return
+    const timer = setInterval(
+      () => setRemaining((value) => Math.max(0, value - 1)),
+      1000
+    )
+    return () => clearInterval(timer)
+  }, [scanning])
   const [topics, setTopics] = useState<string[]>()
   const scan = useRef<AbortController | null>(null)
   const [identity, setIdentity] = useState<Settings>()
@@ -133,6 +143,7 @@ export default function MQTTSettings() {
     if (!config) return
     const controller = new AbortController()
     scan.current = controller
+    setRemaining(30)
     setScanning(true)
     setTopics(undefined)
     setMessage("")
@@ -197,7 +208,24 @@ export default function MQTTSettings() {
           />
           MQTT 配置
         </CardTitle>
-        {config && <Badge variant="outline">{states[config.status]}</Badge>}
+        {config && (
+          <Badge
+            variant={config.status === "subscribed" ? "secondary" : "outline"}
+          >
+            {states[config.status]}
+          </Badge>
+        )}
+        {config && (
+          <p className="w-full text-sm text-muted-foreground">
+            {config.status === "subscribed"
+              ? "已连接服务器，正在监听设备上报。"
+              : config.status === "unconfigured"
+                ? "填写服务器地址和订阅主题，保存后自动连接。"
+                : config.status === "retrying"
+                  ? "请检查服务器地址、访问凭据和主题权限。"
+                  : "正在建立连接并订阅主题。"}
+          </p>
+        )}
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="grid gap-6">
@@ -212,18 +240,23 @@ export default function MQTTSettings() {
                 {field("clientId")}
                 {field("topic")}
                 {field("periodSeconds")}
-                <div className="grid justify-items-start gap-2 sm:col-span-2">
+                <div className="grid min-w-0 justify-items-start gap-2 sm:col-span-2">
                   <Button
                     type="button"
                     variant="outline"
                     onClick={discover}
                     disabled={!config.broker}
                   >
-                    {scanning ? "正在监听设备上报（30 秒）" : "发现设备主题"}
+                    {scanning
+                      ? remaining
+                        ? `正在监听设备上报（${remaining} 秒）`
+                        : "正在获取结果…"
+                      : "发现设备主题"}
                   </Button>
                   {topics?.map((topic) => (
                     <Button
                       key={topic}
+                      className="h-auto max-w-full wrap-anywhere whitespace-normal"
                       type="button"
                       variant="outline"
                       onClick={() => setConfig({ ...config, topic })}
@@ -279,9 +312,7 @@ export default function MQTTSettings() {
               </fieldset>
             </>
           ) : (
-            !message && (
-              <p className="text-sm text-muted-foreground">正在读取配置</p>
-            )
+            !message && <Skeleton />
           )}
           <Button
             className="justify-self-end"
@@ -295,11 +326,12 @@ export default function MQTTSettings() {
               无法读取连接状态，正在重试
             </p>
           )}
-          {message && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {message}
-            </p>
-          )}
+          {message &&
+            (message === "配置已保存" ? (
+              <Toast>{message}</Toast>
+            ) : (
+              <Alert>{message}</Alert>
+            ))}
         </form>
       </CardContent>
     </Card>

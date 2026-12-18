@@ -1,3 +1,4 @@
+import { Alert, Skeleton, Toast } from "./Feedback"
 import { useEffect, useState } from "react"
 import type { FormEvent } from "react"
 import { Button } from "@/components/ui/button"
@@ -38,6 +39,55 @@ async function request(
   return response.json() as Promise<Settings>
 }
 
+function TariffTimeline({ peakStart, peakEnd }: Config) {
+  function minutes(time: string) {
+    const [hours, minutes] = time.split(":").map(Number)
+    return hours * 60 + minutes
+  }
+  const start = minutes(peakStart)
+  const end = minutes(peakEnd)
+  if (!peakStart || !peakEnd || start === end)
+    return <Alert>请设置不同的峰段开始和结束时间。</Alert>
+  const ranges =
+    start < end
+      ? [[start, end]]
+      : [
+          [0, end],
+          [start, 1440],
+        ]
+  return (
+    <div className="sm:col-span-2">
+      <div className="mb-2 flex gap-4 text-xs">
+        <span className="metric-label" data-tone="peak">
+          峰段
+        </span>
+        <span className="metric-label" data-tone="valley">
+          谷段
+        </span>
+      </div>
+      <div
+        aria-hidden
+        className="relative h-3 overflow-hidden rounded-full bg-(--chart-usage-valley)"
+      >
+        {ranges.map(([left, right]) => (
+          <span
+            key={left}
+            className="absolute inset-y-0 bg-(--chart-usage-peak)"
+            style={{
+              left: left / 14.4 + "%",
+              width: (right - left) / 14.4 + "%",
+            }}
+          />
+        ))}
+      </div>
+      <div className="mt-1 flex justify-between text-xs text-muted-foreground tabular-nums">
+        {["00", "06", "12", "18", "24"].map((hour) => (
+          <span key={hour}>{hour}:00</span>
+        ))}
+      </div>
+    </div>
+  )
+}
 export default function TariffSettings() {
   const [settings, setSettings] = useState<Settings>()
   const [status, setStatus] = useState("")
@@ -94,14 +144,17 @@ export default function TariffSettings() {
           峰谷电配置
         </CardTitle>
         <CardDescription>
-          杭州低压一户一表居民预设。峰谷合计电量按自然年累进分档。
+          杭州低压一户一表居民预设。当前电费统计仅按第一档峰谷单价估算。
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form className="grid gap-5 text-sm" onSubmit={submit}>
           {config ? (
             <>
-              <fieldset className="grid min-w-0 gap-3 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2">
+              <fieldset
+                disabled={busy}
+                className="grid min-w-0 gap-3 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2"
+              >
                 <legend className="px-1 font-semibold">峰谷时段</legend>
                 <label className="grid gap-2">
                   峰段开始
@@ -127,6 +180,7 @@ export default function TariffSettings() {
                     }
                   />
                 </label>
+                <TariffTimeline {...config} />
                 <p className="text-muted-foreground sm:col-span-2">
                   谷段 {config.peakEnd}–
                   {config.peakEnd > config.peakStart ? "次日 " : ""}
@@ -143,6 +197,7 @@ export default function TariffSettings() {
                 </h2>
                 {[0, 1, 2].map((index) => (
                   <fieldset
+                    disabled={busy}
                     key={index}
                     className="grid min-w-0 grid-cols-2 gap-3 border-b p-4 last:border-b-0 sm:grid-cols-[4rem_1.25fr_1fr_1fr] sm:items-end"
                   >
@@ -208,7 +263,7 @@ export default function TariffSettings() {
               </p>
             </>
           ) : (
-            !status && <p className="text-muted-foreground">正在读取配置</p>
+            !status && <Skeleton />
           )}
           <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
             {settings && (
@@ -225,7 +280,12 @@ export default function TariffSettings() {
               {busy ? "正在处理" : "保存配置"}
             </Button>
           </div>
-          {status && <p role="status">{status}</p>}
+          {status &&
+            (status === "峰谷电配置已保存" ? (
+              <Toast>{status}</Toast>
+            ) : (
+              <Alert>{status}</Alert>
+            ))}
         </form>
       </CardContent>
     </Card>
