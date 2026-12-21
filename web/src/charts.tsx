@@ -2,7 +2,7 @@ import { useId } from "react"
 import { formatUsage, usageUnits, type UsageMetric } from "./time-of-use-display"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, Rectangle, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
-import type { Day, Point, UsageDay } from "./App"
+import type { Day, Point, UsageDay } from "./readings"
 
 const dayStatus = { complete: "完整", partial: "部分数据", in_progress: "进行中", missing: "缺失" }
 
@@ -19,83 +19,24 @@ export function DailyChart({ days, bar, monthly, intraday }: { days: UsagePoint[
           <stop offset="95%" stopColor="var(--color-energyKwh)" stopOpacity={0.03} />
         </linearGradient></defs>
         <CartesianGrid vertical={false} strokeDasharray="3 4" />
-        <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={10} minTickGap={16}
+        <XAxis stroke="var(--muted-foreground)" dataKey="date" tickLine={false} axisLine={false} tickMargin={10} minTickGap={16}
           tickFormatter={(date: string) => intraday ? date.slice(5,16).replace("T"," ") : monthly ? date : date.slice(5)} />
-        <YAxis width={48} tickLine={false} axisLine={false} />
+        <YAxis stroke="var(--muted-foreground)" width={48} tickLine={false} axisLine={false} />
         <ChartTooltip filterNull={false} content={<ChartTooltipContent indicator="line" labelFormatter={(date, payload) => {
           const point = payload[0]?.payload as UsagePoint | undefined
           return [intraday && point ? "" : date, point && ("detail" in point ? point.detail : dayStatus[point.status])].filter(Boolean).join(" · ")
         }} />} />
         {bar
           ? <Bar dataKey="energyKwh" fill="var(--color-energyKwh)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-          : <Area dataKey="energyKwh" stroke="var(--color-energyKwh)" strokeWidth={2} type="natural" fill={`url(#${gradientId})`} dot={days.filter(day => day.energyKwh != null).length === 1 ? { r: 3 } : false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />}
+          : <Area dataKey="energyKwh" stroke="var(--color-energyKwh)" strokeWidth={2} type="monotone" fill={`url(#${gradientId})`} dot={days.filter(day => day.energyKwh != null).length === 1 ? { r: 3 } : false} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />}
       </Chart>
     </ChartContainer>
   )
 }
 
-function quarterHourKey(time: string) {
-  const quarter = Math.floor(Number(time.slice(14, 16)) / 15)
-  return time.slice(0, 13) + ":" + quarter + time.slice(19)
-}
-
-function peakPowerByQuarterHour(data: Point[]): Point[] {
-  const peaks: Point[] = []
-  let bucket = ""
-  for (const point of data) {
-    if (point.watts == null) {
-      peaks.push(point)
-      bucket = ""
-      continue
-    }
-
-    const nextBucket = quarterHourKey(point.time)
-    if (nextBucket !== bucket) {
-      peaks.push(point)
-      bucket = nextBucket
-    } else if (point.watts > peaks[peaks.length - 1].watts!) {
-      peaks[peaks.length - 1] = point
-    }
-  }
-  return peaks
-}
-
-function averagePowerByQuarterHour(data: Point[]): Point[] {
-  const averages: Point[] = []
-  let bucket = ""
-  let count = 0
-  let sum = 0
-  let firstTime = ""
-
-  const flush = () => {
-    if (count > 0) averages.push({ time: firstTime, watts: sum / count })
-    count = 0
-    sum = 0
-  }
-
-  for (const point of data) {
-    if (point.watts == null) {
-      flush()
-      averages.push(point)
-      continue
-    }
-
-    const nextBucket = quarterHourKey(point.time)
-    if (nextBucket !== bucket) flush()
-    if (count === 0) firstTime = point.time
-    bucket = nextBucket
-    count++
-    sum += point.watts
-  }
-
-  flush()
-  return averages
-}
-
-export function PowerChart({ data, multiDay, hourlyPeak, quarterHourAverage, smooth, maxTicks }: { data: Point[]; multiDay: boolean; hourlyPeak: boolean; quarterHourAverage: boolean; smooth: boolean; maxTicks: number }) {
+export function PowerChart({ data, multiDay, label, aggregated, maxTicks }: { data: Point[]; multiDay: boolean; label: string; aggregated: boolean; maxTicks: number }) {
   const gradientId = useId()
-  const chartData = smooth ? peakPowerByQuarterHour(data) : quarterHourAverage ? averagePowerByQuarterHour(data) : data
-  const points = chartData.map((point) => ({
+  const points = data.map((point) => ({
     ...point,
     timestamp: Date.parse(point.time),
     clock: point.time.slice(0, 19).replace("T", " "),
@@ -106,7 +47,7 @@ export function PowerChart({ data, multiDay, hourlyPeak, quarterHourAverage, smo
     .map((point) => point.timestamp)
 
   return (
-    <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={{ watts: { label: smooth ? "15 分钟最高功率（W）" : quarterHourAverage ? "15 分钟平均功率（W）" : hourlyPeak ? "每 1h 最高功率（W）" : "功率（W）", color: "var(--chart-usage-daily)" } }}>
+    <ChartContainer className="h-56 w-full sm:h-64" config={{ watts: { label: label+"（W）", color: "var(--chart-usage-daily)" } }}>
       <AreaChart accessibilityLayer data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
@@ -116,6 +57,7 @@ export function PowerChart({ data, multiDay, hourlyPeak, quarterHourAverage, smo
         </defs>
         <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
         <XAxis
+          stroke="var(--muted-foreground)"
           dataKey="timestamp"
           type="number"
           domain={["dataMin", "dataMax"]}
@@ -133,19 +75,19 @@ export function PowerChart({ data, multiDay, hourlyPeak, quarterHourAverage, smo
               : clock.slice(11, 16)
           }}
         />
-        <YAxis width={48} tickLine={false} axisLine={false} />
+        <YAxis stroke="var(--muted-foreground)" width={48} tickLine={false} axisLine={false} />
         <ChartTooltip
           cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }}
           content={<ChartTooltipContent indicator="line" labelFormatter={(_, payload) => payload[0]?.payload.clock} />}
         />
         <Area
-          type={smooth ? "natural" : quarterHourAverage ? "monotone" : "linear"}
+          type={aggregated ? "monotone" : "linear"}
           dataKey="watts"
           stroke="var(--color-watts)"
           strokeWidth={2}
           fill={`url(#${gradientId})`}
           fillOpacity={1}
-          dot={quarterHourAverage || smooth ? ({ cx, cy, index }) => {
+          dot={aggregated ? ({ cx, cy, index }) => {
             if (cx == null || cy == null || points[index]?.watts == null ||
                 points[index - 1]?.watts != null || points[index + 1]?.watts != null) return null
             return <circle key={points[index].timestamp} cx={cx} cy={cy} r={2} fill="var(--color-watts)" />
@@ -177,11 +119,11 @@ export function TimeOfUseChart({ days, metric, bar }: { days: UsageDay[]; metric
 
   return (
     <div className="min-w-0" role="region" aria-label={`每日峰谷${metric === "energy" ? "电量" : "电费"}图`}>
-      <ChartContainer className="h-56 w-full sm:h-64 [&_.recharts-cartesian-axis-tick_text]:fill-foreground" config={timeOfUseColors}>
+      <ChartContainer className="h-56 w-full sm:h-64" config={timeOfUseColors}>
         <Chart accessibilityLayer data={data} margin={{ top: 22, right: 12, bottom: 0, left: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
-          <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={10} tickFormatter={(date: string) => date.slice(5)} minTickGap={10} />
-          <YAxis width="auto" tickLine={false} axisLine={false} tickFormatter={(value) => `${value}${unit}`} />
+          <XAxis stroke="var(--muted-foreground)" dataKey="date" tickLine={false} axisLine={false} tickMargin={10} tickFormatter={(date: string) => date.slice(5)} minTickGap={10} />
+          <YAxis stroke="var(--muted-foreground)" width="auto" tickLine={false} axisLine={false} tickFormatter={(value) => `${value}${unit}`} />
           <Legend />
           <ChartTooltip cursor={false} filterNull={false} content={<ChartTooltipContent
             labelFormatter={(date, payload) => {
